@@ -4,6 +4,8 @@ import { X, Download, Share2, Check, Camera } from 'lucide-react';
 import { motion } from 'motion/react';
 import { evaluateExplorerBadges } from '../data/badges';
 import { formatSpeciesDisplayName, getSpeciesTaxonomyCategoryLabel } from '../utils/speciesNameHelper';
+import { isSpecimenProtected } from '../data/communityMapData';
+import { getProtectedRegionLabel } from '../utils/imagePrivacy';
 import { getLevelFromXp, getRequiredXpForLevel, getUnder14DesignFlags, NEW_SPECIES_XP_REWARD } from '../utils/levelPolicy';
 
 export interface ExportCardModalProps {
@@ -112,16 +114,26 @@ export const ExportCardModal: React.FC<ExportCardModalProps> = ({
     ? `@${userAccount.nickname || (userAccount.email ? userAccount.email.split('@')[0] : userAccount.name) || 'explorer'}`
     : '@moalog_explorer';
 
-  const safeCity = specimen?.locationCoord?.city || userStats.homeCity || '서울';
+  const isProtected = isSpecimenProtected(specimen);
+  const rawCity = specimen?.locationCoord?.city || userStats.homeCity || '서울';
+  const safeCity = isProtected
+    ? getProtectedRegionLabel(
+        specimen?.locationCoord?.name,
+        specimen?.locationCoord?.city,
+        specimen?.locationCoord?.district
+      )
+    : rawCity;
   const safeDate = specimen?.observations?.[0]?.date || new Date().toISOString().slice(0, 10).replace(/-/g, '.');
   const categoryKo = specimen ? getSpeciesTaxonomyCategoryLabel(specimen.category) : '생태';
 
-  const obsScore = specimen?.observations?.[0]?.analysisMetadata?.imageClarityScore ?? (specimen?.confidence ? Math.round(specimen.confidence) : 88);
-  const gradeLetter = obsScore >= 90 ? 'S' : obsScore >= 80 ? 'A' : obsScore >= 65 ? 'B' : 'C';
+  const obsScore = specimen?.observations?.[0]?.photoScore ?? specimen?.observations?.[0]?.analysisMetadata?.imageClarityScore ?? (specimen?.confidence ? Math.round(specimen.confidence) : 88);
+  const gradeLetter = obsScore >= 90 ? 'S' : obsScore >= 80 ? 'A' : obsScore >= 68 ? 'B' : obsScore >= 52 ? 'C' : obsScore >= 38 ? 'D' : 'F';
 
   const handleSave = () => {
     onShowToast?.(
-      showShare
+      isProtected
+        ? '보호종 서식지 보호를 위해 정확한 위치를 제외하고 저장했어요.'
+        : showShare
         ? '카드가 기기에 안전하게 저장되었어요 (정확한 위치 제외)'
         : '카드 이미지가 기기에 안전하게 저장되었어요.'
     );

@@ -105,6 +105,7 @@ export interface Observation {
   weather: string;
   temperature: string;
   photoUrl: string;
+  isRepresentative?: boolean;
   seasonLabel?: string;
   memo?: string;
   detectedHabitatName?: string;
@@ -210,6 +211,14 @@ export interface HabitatRegion {
   mapScope?: 'seoul' | 'global' | 'local_urban';
 }
 
+export interface ReferralInviteRecord {
+  id: string;
+  friendName: string;
+  status: 'joined' | 'completed';
+  invitedAt: string;
+  completedAt?: string;
+}
+
 export interface UserStats {
   freeScans: number;
   isProUser: boolean;
@@ -249,6 +258,14 @@ export interface UserStats {
   language?: SupportedLanguage; // 'ko' | 'en' | 'zh' | 'ja' | 'fr' | 'es' | 'de'
   showEnglishNameWithLocal?: boolean; // When non-English is chosen, show English name alongside
   country?: string; // e.g. 'KR', 'US', 'JP', 'CN', 'FR', 'AU', 'GLOBAL'
+  unlockedEasterEggs?: string[]; // Non-badge pure time-of-day easter eggs ('easter_midnight' | 'easter_dawn')
+  milestone10SpeciesIds?: string[]; // Species keys where 10th live-lens milestone already triggered (at most once per species)
+  // 출시 초창기 친구 초대(+1칸) 이벤트 상태
+  referralCode?: string;
+  referredByCode?: string;
+  inviteeBonusPending?: boolean; // 초대 코드 적용 후 첫 관찰 1회 완료 시 +1칸 개방
+  inviteeBonusClaimed?: boolean; // 피초대자 보상(+1칸) 지급 완료 여부
+  referralInvites?: ReferralInviteRecord[]; // 내가 초대한 친구 목록
 }
 
 export const EXPLORER_TITLES = {
@@ -361,6 +378,7 @@ export interface CommunityMemo {
   category: Specimen['category'];
   specimenId?: string;
   photoUrl: string;
+  photoUrls?: string[];
   memoText: string;
   placeName: string;
   regionLabel: string;

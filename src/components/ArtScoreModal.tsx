@@ -5,6 +5,8 @@ import { X, Sparkles, Trophy, Star, ChevronLeft, ChevronRight, Camera, Loader2, 
 import { motion, AnimatePresence } from 'motion/react';
 import confetti from 'canvas-confetti';
 import { API_SOURCES } from '../utils/apiSources';
+import { resolveRepresentativeIndex } from '../utils/representativePhoto';
+import { computePhotoGrade } from '../utils/artScore';
 
 interface ArtScoreModalProps {
   specimen: Specimen;
@@ -15,11 +17,10 @@ interface ArtScoreModalProps {
 interface ScoreBreakdown {
   isSubjectMatched: boolean;
   targetMatchRate: number;
-  sharpness: number; // max 20
-  framing: number; // max 20
-  lighting: number; // max 20
-  background: number; // max 20
-  pose: number; // max 20
+  scale: number; // 배율 max 25
+  gaze: number; // 시선 max 25
+  background: number; // 배경 max 25
+  sharpness: number; // 선명도 max 25
   total: number; // max 100
   grade: 'S' | 'A' | 'B' | 'C' | 'D' | 'F';
   stars: number; // 1 to 5
@@ -50,11 +51,12 @@ export const ArtScoreModal: React.FC<ArtScoreModalProps> = ({
     }[] = [];
 
     if (specimen.observations && specimen.observations.length > 0) {
+      const repIdx = resolveRepresentativeIndex(specimen.observations, specimen.originalImage);
       specimen.observations.forEach((obs, idx) => {
         if (obs.photoUrl) {
           list.push({
             photoUrl: obs.photoUrl,
-            label: `관찰 사진 #${idx + 1}`,
+            label: idx === repIdx ? `대표 사진 (#${idx + 1})` : `관찰 사진 #${idx + 1}`,
             date: obs.date || '2026.07.08',
             location: obs.location || specimen.locationCoord?.name || '서울숲 생태공원',
             memo: obs.memo,
@@ -103,17 +105,16 @@ export const ArtScoreModal: React.FC<ArtScoreModalProps> = ({
       return {
         isSubjectMatched: false,
         targetMatchRate: 40,
-        sharpness: 8,
-        framing: 9,
-        lighting: 10,
+        scale: 9,
+        gaze: 9,
         background: 8,
-        pose: 9,
-        total: 44,
+        sharpness: 9,
+        total: 35,
         grade: 'D',
-        stars: 2,
+        stars: 1,
         badgeLabel: '⚠️ 피사체 불일치 / 재촬영 권장',
         fieldNoteCorrelation: '관찰 대상 종의 고유 형질이 불분명하여 실전 필드 노트와의 연계성이 낮습니다.',
-        feedbackTip: '목표 생물이 프레임 중심에 오도록 피사체를 명확히 위치시키고 초점을 고정해 재촬영하세요.',
+        feedbackTip: '목표 생물이 화면의 40~65%를 채우도록 한 걸음 다가가 초점을 고정해 재촬영하세요.',
         fieldNoteTip: '생물이 주로 출몰하는 시간대와 서식지 식생 환경을 확인 후 접근하세요.',
         compositionAnalysis: '피사체 윤곽이 불명확하거나 목표 생물군과의 일치도가 낮아 생태 도감 등록 기준에 미달합니다.',
         oneLineReview: '목표 생물의 명확한 식별 형질이 프레임 내에 안정적으로 잡히지 않았습니다.',
@@ -121,52 +122,49 @@ export const ArtScoreModal: React.FC<ArtScoreModalProps> = ({
       };
     }
 
-    const sharpness = 15 + (seed % 5);
-    const framing = 15 + ((seed * 3) % 5);
-    const lighting = 14 + ((seed * 7) % 5);
-    const background = 14 + ((seed * 11) % 5);
-    const pose = 15 + ((seed * 13) % 5);
-    const total = sharpness + framing + lighting + background + pose;
+    const scale = 19 + (seed % 6);
+    const gaze = 19 + ((seed * 3) % 6);
+    const background = 19 + ((seed * 7) % 6);
+    const sharpness = 19 + ((seed * 11) % 6);
+    const total = Math.min(100, scale + gaze + background + sharpness);
 
-    let grade: 'S' | 'A' | 'B' | 'C' | 'D' | 'F' = 'B';
+    const grade = computePhotoGrade(total);
     let stars = 3;
     let badgeLabel = '표준 현장 관찰 기록 (Field Record)';
 
     if (total >= 90) {
-      grade = 'S';
       stars = 5;
       badgeLabel = '명작 생태 포착 (Masterpiece)';
     } else if (total >= 80) {
-      grade = 'A';
       stars = 4;
       badgeLabel = '우수 생태 도감 구도 (Good Capture)';
     } else if (total >= 68) {
-      grade = 'B';
       stars = 3;
       badgeLabel = '표준 현장 관찰 기록 (Field Record)';
-    } else {
-      grade = 'C';
+    } else if (total >= 52) {
       stars = 2;
       badgeLabel = '관찰 기록용 (Standard)';
+    } else {
+      stars = 1;
+      badgeLabel = '재촬영 권장 (Low Quality)';
     }
 
     return {
       isSubjectMatched: true,
       targetMatchRate: 91,
-      sharpness,
-      framing,
-      lighting,
+      scale,
+      gaze,
       background,
-      pose,
+      sharpness,
       total,
       grade,
       stars,
       badgeLabel,
       fieldNoteCorrelation: `필드 노트에 기록된 [${currentPhoto.location}] 관찰 정보와 사진 속 실제 서식 환경이 자연스럽게 연계되어 있습니다.`,
-      feedbackTip: '피사체의 시선 방향에 여백을 확보하고 셔터스피드를 올려 미세 흔들림을 억제해 보세요.',
-      fieldNoteTip: `${specimen.koreanName}의 주 활동 시간대에 사광을 활용하면 미세 표면 텍스처가 극대화됩니다.`,
-      compositionAnalysis: '피사체의 생태적 주요 부위가 프레임 내에 안정적으로 배치되어 있습니다.',
-      oneLineReview: `${specimen.koreanName}의 주요 생태 형질이 프레임 내에 안정적으로 포착되었습니다.`,
+      feedbackTip: '피사체의 시선 방향에 1/3 여백을 두고, 한 걸음 더 다가가 눈과 핵심 형질에 초점을 맞춰 보세요.',
+      fieldNoteTip: `${specimen.koreanName}의 주 활동 시간대에 순광·사광을 활용하면 선명도와 색감이 극대화됩니다.`,
+      compositionAnalysis: '피사체의 배율과 배경 분리가 균형을 이루어 도감 표본으로 안정적으로 배치되어 있습니다.',
+      oneLineReview: `${specimen.koreanName}의 배율과 핵심 형질 선명도가 프레임 내에 안정적으로 포착되었습니다.`,
       isVisionAI: false,
     };
   }, [specimen, activePhotoIdx, currentPhoto]);
@@ -198,21 +196,25 @@ export const ArtScoreModal: React.FC<ArtScoreModalProps> = ({
         if (resData?.success && resData.data) {
           const d = resData.data;
           const matched = d.isSubjectMatched !== false && (d.targetMatchRate === undefined || d.targetMatchRate >= 50);
+          const scale = d.scale ?? (d.framing !== undefined ? Math.min(25, Math.round(d.framing * 1.25)) : (matched ? 20 : 9));
+          const gaze = d.gaze ?? (d.pose !== undefined ? Math.min(25, Math.round(d.pose * 1.25)) : (matched ? 20 : 9));
+          const background = d.background !== undefined ? (d.scale !== undefined ? d.background : Math.min(25, Math.round(d.background * 1.25))) : (matched ? 19 : 8);
+          const sharpness = d.sharpness !== undefined ? (d.scale !== undefined ? d.sharpness : Math.min(25, Math.round(d.sharpness * 1.25))) : (matched ? 20 : 9);
+          const sum4 = scale + gaze + background + sharpness;
           const computedTotal = matched
-            ? (d.total ?? 78)
-            : Math.min(d.total ?? 38, 45);
+            ? (d.total ?? sum4)
+            : Math.min(d.total ?? sum4, 45);
           setVisionScoreMap((prev) => ({
             ...prev,
             [activePhotoIdx]: {
               isSubjectMatched: matched,
               targetMatchRate: d.targetMatchRate ?? (matched ? (computedTotal >= 80 ? 95 : 78) : 30),
-              sharpness: d.sharpness ?? (matched ? 16 : 7),
-              framing: d.framing ?? (matched ? 16 : 7),
-              lighting: d.lighting ?? (matched ? 16 : 8),
-              background: d.background ?? (matched ? 15 : 6),
-              pose: d.pose ?? (matched ? 16 : 7),
+              scale,
+              gaze,
+              background,
+              sharpness,
               total: computedTotal,
-              grade: (d.grade as any) || (computedTotal >= 90 ? 'S' : computedTotal >= 80 ? 'A' : computedTotal >= 68 ? 'B' : computedTotal >= 50 ? 'C' : 'D'),
+              grade: computePhotoGrade(computedTotal),
               stars: matched ? (d.stars || (computedTotal >= 80 ? 4 : 3)) : 1,
               badgeLabel: d.badgeLabel || (matched ? '생태 관찰 표본' : '⚠️ 피사체 불일치 (Subject Mismatch)'),
               fieldNoteCorrelation: d.fieldNoteCorrelation || '필드 노트 기록과 사진의 서식 환경이 양호하게 부합합니다.',
@@ -286,7 +288,7 @@ export const ArtScoreModal: React.FC<ArtScoreModalProps> = ({
                   Gemini Vision AI
                 </span>
               </h3>
-              <p className="text-[10px] text-stone-400">피사체-종 일치율 · 실전 필드 노트 연계 · 5대 사진학 지표 심사</p>
+              <p className="text-[10px] text-stone-400">피사체-종 일치율 · 실전 필드 노트 연계 · 4대 사진학 지표 심사</p>
             </div>
           </div>
 
@@ -409,6 +411,8 @@ export const ArtScoreModal: React.FC<ArtScoreModalProps> = ({
                       ? 'bg-sky-500 text-white'
                       : scoreData.grade === 'C'
                       ? 'bg-stone-600 text-white'
+                      : scoreData.grade === 'D'
+                      ? 'bg-orange-600 text-white'
                       : 'bg-red-700 text-white'
                   }`}
                 >
@@ -479,99 +483,81 @@ export const ArtScoreModal: React.FC<ArtScoreModalProps> = ({
             </div>
           )}
 
-          {/* 5 Evaluation Criteria Bars (0~20 pts each) */}
+          {/* 4 Evaluation Criteria Bars (0~25 pts each) */}
           <div className="space-y-3 bg-stone-900/90 rounded-2xl p-4 border border-stone-800">
             <h4 className="text-[11px] font-black text-stone-200 flex items-center justify-between">
-              <span>5대 생태 사진학 세부 지표</span>
-              <span className="text-[10px] text-stone-400 font-mono">각 20점 만점</span>
+              <span>4대 생태 도감 사진 세부 지표</span>
+              <span className="text-[10px] text-stone-400 font-mono">각 25점 만점</span>
             </h4>
 
-            {/* 1. Sharpness */}
+            {/* 1. Scale (배율) */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs font-bold">
-                <span className="text-stone-300">🎯 1. 초점 선명도 (동정 형질 식별도)</span>
-                <span className="font-mono text-emerald-400 font-black text-[11px] bg-emerald-400/10 px-2 py-0.5 rounded-md border border-emerald-400/20">
-                  {scoreData.sharpness} / 20
-                </span>
-              </div>
-              <div className="w-full h-2 bg-stone-800/90 rounded-full overflow-hidden p-0.5">
-                <motion.div
-                  initial={{ width: 0 }}
-                  animate={{ width: `${(scoreData.sharpness / 20) * 100}%` }}
-                  transition={{ duration: 0.6, ease: 'easeOut' }}
-                  className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 rounded-full shadow-xs"
-                />
-              </div>
-            </div>
-
-            {/* 2. Framing */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs font-bold">
-                <span className="text-stone-300">📐 2. 구도 밸런스 (3분할 황금비율)</span>
+                <span className="text-stone-300">📐 1. 배율 (프레임 점유율 · 잘림 없는 배치)</span>
                 <span className="font-mono text-amber-400 font-black text-[11px] bg-amber-400/10 px-2 py-0.5 rounded-md border border-amber-400/20">
-                  {scoreData.framing} / 20
+                  {scoreData.scale} / 25
                 </span>
               </div>
               <div className="w-full h-2 bg-stone-800/90 rounded-full overflow-hidden p-0.5">
                 <motion.div
                   initial={{ width: 0 }}
-                  animate={{ width: `${(scoreData.framing / 20) * 100}%` }}
-                  transition={{ duration: 0.6, delay: 0.1, ease: 'easeOut' }}
+                  animate={{ width: `${(scoreData.scale / 25) * 100}%` }}
+                  transition={{ duration: 0.6, ease: 'easeOut' }}
                   className="h-full bg-gradient-to-r from-amber-500 to-amber-400 rounded-full shadow-xs"
                 />
               </div>
             </div>
 
-            {/* 3. Lighting */}
+            {/* 2. Gaze (시선) */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs font-bold">
-                <span className="text-stone-300">☀️ 3. 자연광질 & 노출 명암비</span>
+                <span className="text-stone-300">👁️ 2. 시선 (방향성 · 리드룸 여백 · 포즈)</span>
                 <span className="font-mono text-sky-400 font-black text-[11px] bg-sky-400/10 px-2 py-0.5 rounded-md border border-sky-400/20">
-                  {scoreData.lighting} / 20
+                  {scoreData.gaze} / 25
                 </span>
               </div>
               <div className="w-full h-2 bg-stone-800/90 rounded-full overflow-hidden p-0.5">
                 <motion.div
                   initial={{ width: 0 }}
-                  animate={{ width: `${(scoreData.lighting / 20) * 100}%` }}
-                  transition={{ duration: 0.6, delay: 0.2, ease: 'easeOut' }}
+                  animate={{ width: `${(scoreData.gaze / 25) * 100}%` }}
+                  transition={{ duration: 0.6, delay: 0.1, ease: 'easeOut' }}
                   className="h-full bg-gradient-to-r from-sky-500 to-blue-400 rounded-full shadow-xs"
                 />
               </div>
             </div>
 
-            {/* 4. Background */}
+            {/* 3. Background (배경) */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs font-bold">
-                <span className="text-stone-300">🌿 4. 서식지 배경 심도 & 보케</span>
+                <span className="text-stone-300">🌿 3. 배경 (서식지 맥락 · 피사체 분리도)</span>
                 <span className="font-mono text-purple-400 font-black text-[11px] bg-purple-400/10 px-2 py-0.5 rounded-md border border-purple-400/20">
-                  {scoreData.background} / 20
+                  {scoreData.background} / 25
                 </span>
               </div>
               <div className="w-full h-2 bg-stone-800/90 rounded-full overflow-hidden p-0.5">
                 <motion.div
                   initial={{ width: 0 }}
-                  animate={{ width: `${(scoreData.background / 20) * 100}%` }}
-                  transition={{ duration: 0.6, delay: 0.3, ease: 'easeOut' }}
+                  animate={{ width: `${(scoreData.background / 25) * 100}%` }}
+                  transition={{ duration: 0.6, delay: 0.2, ease: 'easeOut' }}
                   className="h-full bg-gradient-to-r from-purple-500 to-pink-400 rounded-full shadow-xs"
                 />
               </div>
             </div>
 
-            {/* 5. Pose */}
+            {/* 4. Sharpness (선명도) */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs font-bold">
-                <span className="text-stone-300">🐾 5. 생태 포즈 & 역동성</span>
-                <span className="font-mono text-rose-400 font-black text-[11px] bg-rose-400/10 px-2 py-0.5 rounded-md border border-rose-400/20">
-                  {scoreData.pose} / 20
+                <span className="text-stone-300">🎯 4. 선명도 (초점 정밀도 · 자연광 노출)</span>
+                <span className="font-mono text-emerald-400 font-black text-[11px] bg-emerald-400/10 px-2 py-0.5 rounded-md border border-emerald-400/20">
+                  {scoreData.sharpness} / 25
                 </span>
               </div>
               <div className="w-full h-2 bg-stone-800/90 rounded-full overflow-hidden p-0.5">
                 <motion.div
                   initial={{ width: 0 }}
-                  animate={{ width: `${(scoreData.pose / 20) * 100}%` }}
-                  transition={{ duration: 0.6, delay: 0.4, ease: 'easeOut' }}
-                  className="h-full bg-gradient-to-r from-rose-500 to-red-400 rounded-full shadow-xs"
+                  animate={{ width: `${(scoreData.sharpness / 25) * 100}%` }}
+                  transition={{ duration: 0.6, delay: 0.3, ease: 'easeOut' }}
+                  className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 rounded-full shadow-xs"
                 />
               </div>
             </div>

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Specimen, Observation } from '../types';
 import { Calendar, Clock, MapPin, CloudSun, Plus, Sparkles, Eye, Crown, X, Send, ArrowDownUp, FileText } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import { resolveRepresentativeIndex } from '../utils/representativePhoto';
 
 interface ObservationTimelineCardProps {
   specimen: Specimen;
@@ -9,6 +10,7 @@ interface ObservationTimelineCardProps {
   selectedIndex: number;
   onSelectObservation: (index: number) => void;
   onAddObservation: (specimenId: string, observation: Observation) => void;
+  onSetRepresentative?: (index: number) => void;
 }
 
 export const ObservationTimelineCard: React.FC<ObservationTimelineCardProps> = ({
@@ -17,6 +19,7 @@ export const ObservationTimelineCard: React.FC<ObservationTimelineCardProps> = (
   selectedIndex,
   onSelectObservation,
   onAddObservation,
+  onSetRepresentative,
 }) => {
   // Sorting order: 'newest' | 'oldest'
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
@@ -76,6 +79,8 @@ export const ObservationTimelineCard: React.FC<ObservationTimelineCardProps> = (
       weather: newWeather,
       temperature: newTemperature,
       photoUrl: newPhotoUrl || specimen.originalImage || specimen.stickerImage || '',
+      isRepresentative: observations.length === 0,
+      isCapturedWithLens: false,
       memo: newMemo.trim(),
       focusAfMode: 'Spot Tap-AF',
       focusPoint: { x: 50, y: 50 },
@@ -85,7 +90,7 @@ export const ObservationTimelineCard: React.FC<ObservationTimelineCardProps> = (
     setIsAddModalOpen(false);
     setNewMemo('');
     // Automatically select the newly created observation
-    onSelectObservation(0);
+    onSelectObservation(observations.length);
   };
 
   const firstDate = observations[observations.length - 1]?.date || '관찰 기록 없음';
@@ -171,7 +176,8 @@ export const ObservationTimelineCard: React.FC<ObservationTimelineCardProps> = (
 
           {sortedItems.map(({ obs, originalIdx }, displaySeq) => {
             const isSelected = selectedIndex === originalIdx;
-            const isRepPhoto = obs.photoUrl === specimen.originalImage || originalIdx === 0;
+            const repIndex = resolveRepresentativeIndex(observations, specimen.originalImage);
+            const isRepPhoto = originalIdx === repIndex;
             const insight = getTimelineInsight(originalIdx);
 
             return (
@@ -214,11 +220,24 @@ export const ObservationTimelineCard: React.FC<ObservationTimelineCardProps> = (
                       <span className="text-xs font-mono font-bold text-stone-500">
                         {obs.time}
                       </span>
-                      {isRepPhoto && (
+                      {isRepPhoto ? (
                         <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold text-[10px] border border-amber-300 flex items-center gap-1">
                           <Crown className="w-3 h-3 text-amber-600 fill-amber-600" />
                           도감 대표 사진
                         </span>
+                      ) : (
+                        onSetRepresentative && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSetRepresentative(originalIdx);
+                            }}
+                            className="px-2 py-0.5 rounded-full bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-[10px] border border-stone-200 transition-colors cursor-pointer"
+                          >
+                            대표로 설정하기
+                          </button>
+                        )
                       )}
                     </div>
 

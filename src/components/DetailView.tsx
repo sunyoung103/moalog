@@ -54,6 +54,7 @@ import {
   AlertTriangle,
   FileText,
   Shield,
+  ShieldCheck,
   Leaf,
   Dna,
   Ruler,
@@ -82,8 +83,15 @@ import { InfoCriteriaModal, InfoModalContent } from './InfoCriteriaModal';
 import { DataSourcesModal, ActiveSpecimenSourceItem } from './DataSourcesModal';
 import { getGlobalEcoStatusProfile } from '../utils/globalEcologyTaxonomy';
 import { MorphingAudioPlayer } from './MorphingAudioPlayer';
-import { stripExifFromImageFile } from '../utils/imagePrivacy';
+import { stripExifFromImageFile, getProtectedRegionLabel } from '../utils/imagePrivacy';
 import { getUnder14DesignFlags } from '../utils/levelPolicy';
+import {
+  resolveRepresentativeIndex,
+  normalizeSpecimenObservations,
+  syncRepresentativeStickerImage,
+} from '../utils/representativePhoto';
+import { computePhotoGrade } from '../utils/artScore';
+import { isSpecimenProtected } from '../data/communityMapData';
 
 
 
@@ -286,6 +294,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
   const [undoPhotoState, setUndoPhotoState] = useState<{
     observations: Observation[];
     originalImage?: string;
+    stickerImage?: string;
     prevIndex: number;
   } | null>(null);
   const undoTimerRef = useRef<number | null>(null);
@@ -527,7 +536,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [specimen.scientificName, specimen.koreanName]);
+  }, [specimen.scientificName, specimen.koreanName, userStats?.language]);
 
   // Fetch Category-aware Live Ecology Encyclopedia & Observation Tips API
   React.useEffect(() => {
@@ -581,7 +590,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
             };
             clientEcologyDetailsCache.set(cacheKey, validatedData);
             setLiveEcologyDetail(validatedData);
-            if (onUpdateSpecimen) {
+            if (onUpdateSpecimen && !specimen.isDataValidated) {
               onUpdateSpecimen({ ...specimen, isDataValidated: true });
             }
           } else {
@@ -633,61 +642,48 @@ export const DetailView: React.FC<DetailViewProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [inatData?.id]);
+  }, [inatData?.id, userStats?.language]);
 
   // Ref for local photo upload input
   const photoFileInputRef = useRef<HTMLInputElement>(null);
 
-  // Guarantee observation photos and sort so representative photo is always first (index 0 / left)
-  const rawObservations =
-    specimen.observations && specimen.observations.length > 0
-      ? [...specimen.observations]
-      : [
-          {
-            id: 'sample-obs-1',
-            date: '2026.08.12',
-            time: '오전 10:15',
-            location: specimen.locationCoord?.name || '서울숲 야생 생태원',
-            weather: '☀️ 맑음',
-            temperature: '25°C',
-            photoUrl: specimen.originalImage || '',
-            memo: '대표 관찰 사진 포착',
-          },
-          {
-            id: 'sample-obs-2',
-            date: '2026.08.15',
-            time: '오후 02:40',
-            location: specimen.locationCoord?.name ? `${specimen.locationCoord.name} 서식처` : '서울숲 생태 산책로',
-            weather: '🌤️ 구름조금',
-            temperature: '26°C',
-            photoUrl: specimen.originalImage || specimen.stickerImage || 'https://images.unsplash.com/photo-1555169062-013468b47731?w=800&auto=format&fit=crop&q=80',
-            memo: '서식지 내 생태 행동 및 깃/체형 관찰 순간 포착',
-          },
-          {
-            id: 'sample-obs-3',
-            date: '2026.08.18',
-            time: '오전 11:15',
-            location: specimen.locationCoord?.name ? `${specimen.locationCoord.name} 관찰지점` : '남산 야외식물원 산책로',
-            weather: '☀️ 맑음',
-            temperature: '24°C',
-            photoUrl: specimen.stickerImage || specimen.originalImage || 'https://images.unsplash.com/photo-1516589178581-6cd7833ae3b2?w=800&auto=format&fit=crop&q=80',
-            memo: '측면 디테일 텍스처 및 자연광 포착 샷',
-          },
-        ];
+  // Guarantee observation photos and sort so the single representative photo is always first (index 0)
+  const rawObservations: Observation[] = useMemo(() => {
+    if (specimen.observations && specimen.observations.length > 0) {
+      return [...specimen.observations];
+    }
+    return [
+      {
+        id: 'sample-obs-1',
+        date: '2026.08.12',
+        time: '오전 10:15',
+        location: specimen.locationCoord?.name || '야외 생태 서식지',
+        weather: '☀️ 맑음',
+        temperature: '24°C',
+        photoUrl: specimen.originalImage || specimen.stickerImage || '',
+        isRepresentative: true,
+        memo: '대표 관찰 사진 포착',
+      },
+    ];
+  }, [specimen.observations, specimen.locationCoord?.name, specimen.originalImage, specimen.stickerImage]);
 
   const sortedObservations = useMemo(() => {
-    if (!specimen.originalImage) return rawObservations;
-    const copy = [...rawObservations];
-    const repIndex = copy.findIndex((obs) => obs.photoUrl === specimen.originalImage);
-    if (repIndex > 0) {
-      const [repObs] = copy.splice(repIndex, 1);
-      copy.unshift(repObs);
-    }
-    return copy;
+    if (rawObservations.length === 0) return rawObservations;
+    const repIndex = resolveRepresentativeIndex(rawObservations, specimen.originalImage);
+    const { observations: normalized } = normalizeSpecimenObservations(
+      rawObservations,
+      specimen.originalImage,
+      repIndex >= 0 ? repIndex : 0
+    );
+    return normalized;
   }, [rawObservations, specimen.originalImage]);
 
   // Strictly enforce max 12 photos
   const displayObservations = sortedObservations.slice(0, 12);
+  const repIndexInDisplay = useMemo(
+    () => resolveRepresentativeIndex(displayObservations, specimen.originalImage),
+    [displayObservations, specimen.originalImage]
+  );
 
   // Add photo up to max 12 handler (with EXIF GPS metadata stripped automatically)
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -710,17 +706,23 @@ export const DetailView: React.FC<DetailViewProps> = ({
           weather: '☀️ 맑음',
           temperature: '24°C',
           photoUrl: cleanDataUrl,
+          isRepresentative: false,
+          isCapturedWithLens: false,
           memo: '추가 등록된 표본 사진',
         };
+        const nextIdx = displayObservations.length;
         if (onAddObservation) {
           onAddObservation(specimen.id, newObs);
         } else if (onUpdateSpecimen) {
+          const combined = [...displayObservations, newObs].slice(0, 12);
+          const normalized = normalizeSpecimenObservations(combined, specimen.originalImage);
           onUpdateSpecimen({
             ...specimen,
-            observations: [...displayObservations, newObs].slice(0, 12),
+            originalImage: normalized.representativeUrl || specimen.originalImage,
+            observations: normalized.observations,
           });
         }
-        setSelectedObservationIndex(displayObservations.length);
+        setSelectedObservationIndex(nextIdx);
       }
     } catch {
       // Ignore failed image conversion safely
@@ -738,19 +740,34 @@ export const DetailView: React.FC<DetailViewProps> = ({
     const prevSnapshot = {
       observations: specimen.observations ? [...specimen.observations] : [...displayObservations],
       originalImage: specimen.originalImage,
+      stickerImage: specimen.stickerImage,
       prevIndex: selectedObservationIndex,
     };
-    const updatedObs = displayObservations.filter((_, idx) => idx !== indexToDelete);
-    const deletingPhotoUrl = displayObservations[indexToDelete]?.photoUrl;
-    const isDeletingCover = deletingPhotoUrl === specimen.originalImage;
+    const isDeletingCover = indexToDelete === repIndexInDisplay;
+    const remainingObs = displayObservations.filter((_, idx) => idx !== indexToDelete);
+    const normalized = normalizeSpecimenObservations(
+      remainingObs,
+      isDeletingCover ? undefined : specimen.originalImage,
+      isDeletingCover ? 0 : undefined
+    );
+    const nextOriginal = normalized.representativeUrl || remainingObs[0]?.photoUrl || specimen.originalImage;
+    const nextSticker = isDeletingCover
+      ? syncRepresentativeStickerImage(specimen.stickerImage, specimen.originalImage, nextOriginal)
+      : specimen.stickerImage;
+
     if (onUpdateSpecimen) {
       onUpdateSpecimen({
         ...specimen,
-        originalImage: isDeletingCover ? (updatedObs[0]?.photoUrl || specimen.originalImage) : specimen.originalImage,
-        observations: updatedObs,
+        originalImage: nextOriginal,
+        stickerImage: nextSticker,
+        observations: normalized.observations,
       });
     }
-    setSelectedObservationIndex((prev) => Math.max(0, Math.min(prev, updatedObs.length - 1)));
+    setSelectedObservationIndex((prev) => {
+      if (isDeletingCover) return 0;
+      if (prev > indexToDelete) return prev - 1;
+      return Math.max(0, Math.min(prev, normalized.observations.length - 1));
+    });
     setUndoPhotoState(prevSnapshot);
     if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
     undoTimerRef.current = window.setTimeout(() => {
@@ -765,6 +782,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
       ...specimen,
       observations: undoPhotoState.observations,
       originalImage: undoPhotoState.originalImage,
+      stickerImage: undoPhotoState.stickerImage,
     });
     setSelectedObservationIndex(undoPhotoState.prevIndex);
     setUndoPhotoState(null);
@@ -910,58 +928,54 @@ export const DetailView: React.FC<DetailViewProps> = ({
     const targetMatchRate =
       livePhotoArtScore?.targetMatchRate ?? (isSubjectMatched ? 88 : 28);
 
-    // 5-Axis Raw Scores (0~20 pts each) - strictly penalized if mismatched
-    const sharpness =
-      livePhotoArtScore?.sharpness !== undefined
-        ? livePhotoArtScore.sharpness
-        : isSubjectMatched
-        ? 15 + ((posHash >> 8) % 4)
-        : 6 + ((posHash >> 8) % 3);
+    // 4-Axis Raw Scores (0~25 pts each, total 100) - strictly penalized if mismatched
+    const clamp25 = (v: number) => Math.min(25, Math.max(0, Math.round(v)));
+    const hasV4Fields = livePhotoArtScore?.scale !== undefined || livePhotoArtScore?.gaze !== undefined;
 
-    const framing =
-      livePhotoArtScore?.framing !== undefined
-        ? livePhotoArtScore.framing
+    const scale =
+      livePhotoArtScore?.scale !== undefined
+        ? clamp25(livePhotoArtScore.scale)
+        : livePhotoArtScore?.framing !== undefined
+        ? clamp25(livePhotoArtScore.framing * 1.25)
         : isSubjectMatched
-        ? 15 + ((posHash >> 10) % 4)
-        : 7 + ((posHash >> 10) % 3);
+        ? 19 + ((posHash >> 10) % 6)
+        : 8 + ((posHash >> 10) % 4);
 
-    const lighting =
-      livePhotoArtScore?.lighting !== undefined
-        ? livePhotoArtScore.lighting
+    const gaze =
+      livePhotoArtScore?.gaze !== undefined
+        ? clamp25(livePhotoArtScore.gaze)
+        : livePhotoArtScore?.pose !== undefined
+        ? clamp25(livePhotoArtScore.pose * 1.25)
         : isSubjectMatched
-        ? 14 + ((posHash >> 14) % 4)
-        : 8 + ((posHash >> 14) % 3);
+        ? 19 + ((posHash + 0) % 6)
+        : 8 + ((posHash + 0) % 4);
 
     const background =
       livePhotoArtScore?.background !== undefined
-        ? livePhotoArtScore.background
+        ? clamp25(hasV4Fields ? livePhotoArtScore.background : livePhotoArtScore.background * 1.25)
         : isSubjectMatched
-        ? 14 + ((posHash >> 6) % 4)
-        : 6 + ((posHash >> 6) % 3);
+        ? 18 + ((posHash >> 6) % 6)
+        : 7 + ((posHash >> 6) % 4);
 
-    const pose =
-      livePhotoArtScore?.pose !== undefined
-        ? livePhotoArtScore.pose
+    const sharpness =
+      livePhotoArtScore?.sharpness !== undefined
+        ? clamp25(hasV4Fields ? livePhotoArtScore.sharpness : livePhotoArtScore.sharpness * 1.25)
         : isSubjectMatched
-        ? 15 + ((posHash + 0) % 4)
-        : 6 + ((posHash + 0) % 3);
+        ? 19 + ((posHash >> 8) % 6)
+        : 7 + ((posHash >> 8) % 4);
 
-    // Convert to percentage (0 ~ 100)
-    const sharpnessPct = Math.min(100, Math.round((sharpness / 20) * 100));
-    const framingPct = Math.min(100, Math.round((framing / 20) * 100));
-    const lightingPct = Math.min(100, Math.round((lighting / 20) * 100));
-    const backgroundPct = Math.min(100, Math.round((background / 20) * 100));
-    const posePct = Math.min(100, Math.round((pose / 20) * 100));
+    // Convert each 0~25 score to 0~100 scale for the 4 ring gauges
+    const scalePct = Math.min(100, scale * 4);
+    const gazePct = Math.min(100, gaze * 4);
+    const backgroundPct = Math.min(100, background * 4);
+    const sharpnessPct = Math.min(100, sharpness * 4);
 
     const total =
       livePhotoArtScore?.total !== undefined
         ? (isSubjectMatched ? livePhotoArtScore.total : Math.min(45, livePhotoArtScore.total))
-        : (sharpness + framing + lighting + background + pose);
+        : Math.min(100, scale + gaze + background + sharpness);
 
-    const grade: 'S' | 'A' | 'B' | 'C' | 'D' | 'F' =
-      livePhotoArtScore?.grade !== undefined
-        ? (isSubjectMatched ? livePhotoArtScore.grade : (total >= 40 ? 'D' : 'F'))
-        : (total >= 90 ? 'S' : total >= 80 ? 'A' : total >= 68 ? 'B' : total >= 50 ? 'C' : total >= 38 ? 'D' : 'F');
+    const grade: 'S' | 'A' | 'B' | 'C' | 'D' | 'F' = computePhotoGrade(total);
 
     const fieldNoteCorrelation =
       livePhotoArtScore?.fieldNoteCorrelation ||
@@ -1209,13 +1223,12 @@ export const DetailView: React.FC<DetailViewProps> = ({
     const lightingDetail =
       '자연 채광 하에서 피사체의 미세 디테일과 배경 분리도가 우수하게 표현되었습니다.';
 
-    // 5-axis Radar Data
+    // 4-axis Radar Data (배율 · 시선 · 배경 · 선명도, 각 25점 만점)
     const radarData = [
-      { label: '초점선명', value: sharpness, fullMark: 20 },
-      { label: '구도배치', value: framing, fullMark: 20 },
-      { label: '자연광질', value: lighting, fullMark: 20 },
-      { label: '배경심도', value: background, fullMark: 20 },
-      { label: '생태포즈', value: pose, fullMark: 20 },
+      { label: '배율', value: scale, fullMark: 25 },
+      { label: '시선', value: gaze, fullMark: 25 },
+      { label: '배경', value: background, fullMark: 25 },
+      { label: '선명도', value: sharpness, fullMark: 25 },
     ];
 
     return {
@@ -1223,16 +1236,14 @@ export const DetailView: React.FC<DetailViewProps> = ({
       grade,
       isSubjectMatched,
       targetMatchRate,
-      sharpness,
-      framing,
-      lighting,
+      scale,
+      gaze,
       background,
-      pose,
-      sharpnessPct,
-      framingPct,
-      lightingPct,
+      sharpness,
+      scalePct,
+      gazePct,
       backgroundPct,
-      posePct,
+      sharpnessPct,
       fieldNoteCorrelation,
       feedbackTip,
       fieldNoteTip,
@@ -1246,12 +1257,12 @@ export const DetailView: React.FC<DetailViewProps> = ({
       appraisalTitle,
       framingDetail,
       lightingDetail,
-      zoom: framing,
-      gaze: sharpness,
+      zoom: scale,
+      pose: gaze,
       bg: background,
-      centeringScore: framingPct,
+      centeringScore: scalePct,
       bgContrastScore: backgroundPct,
-      lightingAngleScore: lightingPct,
+      lightingAngleScore: sharpnessPct,
     };
   })();
 
@@ -1296,30 +1307,35 @@ export const DetailView: React.FC<DetailViewProps> = ({
   };
 
   const isRepresentativeCover =
-    Boolean(specimen.originalImage && activeObs.photoUrl === specimen.originalImage);
+    repIndexInDisplay >= 0 && selectedObservationIndex === repIndexInDisplay;
 
-  // Set active photo as representative cover (optional targetIdx)
+  // Set active photo as the single representative cover (optional targetIdx)
   const handleSetAsRepresentativeCover = (targetIdx?: number) => {
     if (!onUpdateSpecimen) return;
 
     const idxToSet = typeof targetIdx === 'number' ? targetIdx : selectedObservationIndex;
-    const chosenObs = (displayObservations && displayObservations[idxToSet]) || activeObs;
-    if (!chosenObs) return;
-    
-    // Prevent redundant update if already representative
-    if (chosenObs.photoUrl === specimen.originalImage) return;
+    if (idxToSet === repIndexInDisplay) return;
 
-    const reorderedObservations = [
-      chosenObs,
-      ...(specimen.observations || []).filter(
-        (_, idx) => idx !== idxToSet
-      ),
-    ];
+    const chosenObs = displayObservations[idxToSet];
+    if (!chosenObs) return;
+
+    const normalized = normalizeSpecimenObservations(
+      displayObservations,
+      chosenObs.photoUrl || specimen.originalImage,
+      idxToSet
+    );
+    const nextOriginal = normalized.representativeUrl || chosenObs.photoUrl || specimen.originalImage;
+    const nextSticker = syncRepresentativeStickerImage(
+      specimen.stickerImage,
+      specimen.originalImage,
+      nextOriginal
+    );
 
     const updated: Specimen = {
       ...specimen,
-      originalImage: chosenObs.photoUrl || specimen.originalImage,
-      observations: reorderedObservations,
+      originalImage: nextOriginal,
+      stickerImage: nextSticker,
+      observations: normalized.observations,
     };
 
     onUpdateSpecimen(updated);
@@ -1634,7 +1650,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
                         className="w-full px-4 py-2.5 text-left hover:bg-[#f4f5f4] flex items-center gap-2.5 cursor-pointer"
                       >
                         <CheckCircle2 className="w-4 h-4 text-[#6d746b]" />
-                        <span>대표 사진으로 지정</span>
+                        <span>대표로 설정하기</span>
                       </button>
                     )}
                     <button
@@ -1827,14 +1843,31 @@ export const DetailView: React.FC<DetailViewProps> = ({
               </div>
             )}
 
-            {/* Bottom-left Representative Badge (대표 사진일 때만 표시, 지정은 ⋯ 메뉴) */}
-            {isRepresentativeCover && (
+            {/* Bottom-left Representative Badge (대표 이미지면 '대표', 아니면 '대표로 설정하기' 버튼) */}
+            {isRepresentativeCover ? (
               <div className="absolute bottom-3 left-3 z-20">
                 <div className="px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-xs text-white text-[11px] font-semibold flex items-center gap-1">
                   <CheckCircle2 className="w-3.5 h-3.5 text-white fill-white/20" />
                   <span>대표</span>
                 </div>
               </div>
+            ) : (
+              onUpdateSpecimen &&
+              displayObservations.length > 1 && (
+                <div className="absolute bottom-3 left-3 z-20">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleSetAsRepresentativeCover();
+                    }}
+                    className="px-2.5 py-1 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-xs text-white text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer active:scale-95"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#c4eb43]" />
+                    <span>대표로 설정하기</span>
+                  </button>
+                </div>
+              )
             )}
 
             {/* Bottom-center Carousel Pagination Dots in Dark Pill (2장 이상일 때) */}
@@ -1952,15 +1985,15 @@ export const DetailView: React.FC<DetailViewProps> = ({
                   {
                     label: '배율',
                     value:
-                      photoArtScore.framingPct != null
-                        ? Math.min(100, Math.round(photoArtScore.framingPct * scoreScale))
+                      photoArtScore.scalePct != null
+                        ? Math.min(100, Math.round(photoArtScore.scalePct * scoreScale))
                         : null,
                   },
                   {
                     label: '시선',
                     value:
-                      photoArtScore.posePct != null
-                        ? Math.min(100, Math.round(photoArtScore.posePct * scoreScale))
+                      photoArtScore.gazePct != null
+                        ? Math.min(100, Math.round(photoArtScore.gazePct * scoreScale))
                         : null,
                   },
                   {
@@ -2043,6 +2076,15 @@ export const DetailView: React.FC<DetailViewProps> = ({
                       )}
                     </div>
 
+                    {isSpecimenProtected(specimen) && (
+                      <div className="rounded-[14px] bg-[#f4fbdd] border border-[#c4eb43] px-3.5 py-2.5 flex items-center gap-2 text-[12px] text-[#3f5306]">
+                        <ShieldCheck className="w-4 h-4 text-[#6d8911] shrink-0" />
+                        <span className="leading-snug font-medium">
+                          보호종 기록입니다 · 지도·커뮤니티·카드 공유 시 정확한 위치가 광역 권역(약 2km)으로 자동 숨김 처리돼요.
+                        </span>
+                      </div>
+                    )}
+
                     {/* 2. AI 한줄평 Card (Lime-to-Mint Gradient Border + AI가 생성한 내용 라벨) */}
                     <div className="p-[1.5px] rounded-[20px] bg-gradient-to-r from-[#a3e635] via-[#c4eb43] to-[#5eead4]">
                       <div className="bg-white rounded-[18.5px] p-4">
@@ -2084,21 +2126,21 @@ export const DetailView: React.FC<DetailViewProps> = ({
                             type="button"
                             onClick={() =>
                               openInfoModal({
-                                title: '포착 종합 지수 및 4대 촬영 지표 기준',
-                                subtitle: 'Composition & Optical Score Criteria',
+                                title: '포착 점수 및 4대 촬영 지표 기준',
+                                subtitle: '4-Axis Ecological Photo Rubric (각 25점 · 총 100점)',
                                 categoryBadge: 'AI가 생성한 내용',
                                 rationale:
-                                  'AI가 피사체 배율, 시선 및 구도 배치, 배경 정리, 초점 선명도를 종합해 100점 만점과 등급(S/A/B)으로 산출합니다.',
+                                  'AI 비전이 배율·시선·배경·선명도 4가지 핵심 기준을 각 25점 만점(원형 게이지는 100점 환산)으로 심사해 총점 100점과 등급(S 90~100 · A 80~89 · B 68~79 · C 52~67 · D 38~51 · F 0~37)을 산출합니다.',
                                 criteria: [
-                                  '배율: 프레임 내 피사체 점유율과 잘림 없는 전신/핵심 형질 포착',
-                                  '시선: 생물의 눈·꽃술 등 주 방향 여백과 자연스러운 포즈',
-                                  '배경: 주변 방해 요소 대비 피사체 분리도',
-                                  '선명도: 동정 핵심 형질의 초점 정밀도와 흔들림 억제',
+                                  '배율(25점): 화면 35~75%를 채우고 핵심 부위가 잘리지 않은 안정적 구도',
+                                  '시선(25점): 눈·꽃술 등 핵심 부위의 정면/눈높이 각도, 시선 여백 및 자연 포즈',
+                                  '배경(25점): 자연 서식지 맥락과 아웃포커싱·대비를 통한 또렷한 피사체 분리',
+                                  '선명도(25점): 동정 형질(눈·깃털·잎맥)의 핀초점, 흔들림 억제 및 자연광 노출',
                                 ],
                                 recordingMethod:
-                                  '촬영 시 화면의 3분할 교차점에 피사체를 두고, 자연광에서 한 걸음 더 다가가면 점수가 올라가요.',
+                                  'S(90+) · A(80~89) · B(68~79) · C(52~67) · D(38~51, 피사체 일치 저품질 46~51점 포함) · F(0~37). 목표 생물 불일치 시 총점은 45점 이하(D·F)로 제한됩니다.',
                                 biologicalContext:
-                                  '선명한 생태 사진은 종 동정 정확도와 도감 기록 가치를 함께 높여 줍니다.',
+                                  '배율과 배경 분리가 좋을수록 종 동정 정확도와 도감 스티커(누끼) 완성도가 함께 높아집니다.',
                               })
                             }
                             className="w-4 h-4 rounded-full text-[#8c948a] hover:text-[#202320] flex items-center justify-center cursor-pointer"
@@ -2174,7 +2216,10 @@ export const DetailView: React.FC<DetailViewProps> = ({
                         </h3>
                         <button
                           type="button"
-                          onClick={() => setIsEditModalOpen(true)}
+                          onClick={() => {
+                            setEditInitialTab('species');
+                            setIsEditModalOpen(true);
+                          }}
                           className="bg-[#f4f5f4] hover:bg-[#e9ece8] rounded-full px-2.5 py-1 text-[11px] font-semibold text-[#6d746b] flex items-center gap-1.5 transition-colors cursor-pointer"
                           title="관찰 노트 수정"
                         >
@@ -3525,17 +3570,23 @@ export const DetailView: React.FC<DetailViewProps> = ({
                             className="w-full h-full object-cover"
                           />
                         </div>
-                        <div className="grid grid-cols-3 gap-1 text-center bg-white/5 p-1.5 rounded-xl border border-white/10">
-                          <div>
-                            <span className="text-[8px] text-stone-400 block">포즈</span>
-                            <span className="text-[10px] font-mono font-bold text-[#c4eb43]">
-                              {photoArtScore.pose}
-                            </span>
-                          </div>
+                        <div className="grid grid-cols-4 gap-1 text-center bg-white/5 p-1.5 rounded-xl border border-white/10">
                           <div>
                             <span className="text-[8px] text-stone-400 block">배율</span>
                             <span className="text-[10px] font-mono font-bold text-[#c4eb43]">
-                              {photoArtScore.zoom}
+                              {photoArtScore.scale}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[8px] text-stone-400 block">시선</span>
+                            <span className="text-[10px] font-mono font-bold text-[#c4eb43]">
+                              {photoArtScore.gaze}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[8px] text-stone-400 block">배경</span>
+                            <span className="text-[10px] font-mono font-bold text-[#c4eb43]">
+                              {photoArtScore.background}
                             </span>
                           </div>
                           <div>
@@ -3601,7 +3652,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
 
       {isEditModalOpen && (
         <EditSpecimenModal
-          specimen={specimen}
+          specimen={{ ...specimen, observations: displayObservations }}
           activeObsIndex={selectedObservationIndex}
           initialTab={editInitialTab}
           onClose={() => setIsEditModalOpen(false)}
@@ -3616,9 +3667,11 @@ export const DetailView: React.FC<DetailViewProps> = ({
           }}
           onDeleteObservation={(specimenId, obsIdx) => {
             setIsEditModalOpen(false);
-            if (onDeleteObservation) {
+            if (onUpdateSpecimen) {
+              handleDeletePhoto(obsIdx);
+            } else if (onDeleteObservation) {
               onDeleteObservation(specimenId, obsIdx);
-              if (selectedObservationIndex >= (specimen.observations?.length || 1) - 1) {
+              if (selectedObservationIndex >= Math.max(0, displayObservations.length - 2)) {
                 setSelectedObservationIndex(0);
               }
             }
@@ -3698,7 +3751,13 @@ export const DetailView: React.FC<DetailViewProps> = ({
             ? `@${(userAccount.email || userAccount.name || 'explorer').split('@')[0]}`
             : '@moalog_explorer';
           const rawLoc = activeObs?.location || specimen.locationCoord?.city || '';
-          const safeCityRegion = rawLoc.split(/\s+/).slice(0, 2).join(' ') || specimen.habitatType || '관찰 기록';
+          const safeCityRegion = isSpecimenProtected(specimen)
+            ? getProtectedRegionLabel(
+                rawLoc,
+                specimen.locationCoord?.city,
+                specimen.locationCoord?.district
+              )
+            : rawLoc.split(/\s+/).slice(0, 2).join(' ') || specimen.habitatType || '관찰 기록';
           const previewImageUrl =
             shareFormatTab === 'card' && shareCardCutoutMode === 'cutout'
               ? currentStickerPhoto || currentObsPhoto

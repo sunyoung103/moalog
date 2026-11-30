@@ -2,8 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { Specimen, UserStats, Observation, NaturalistPersona, UserAccount, CommunityMemo } from './types';
 import { INITIAL_SPECIMENS } from './data/defaultSpecimens';
 import { NATURALIST_PERSONAS } from './data/hotspots';
-import { MAP_COMMUNITY_STORAGE_KEYS, detectProtectedSpecies } from './data/communityMapData';
-import { obfuscateCoordinates } from './utils/imagePrivacy';
+import { MAP_COMMUNITY_STORAGE_KEYS, isSpecimenProtected } from './data/communityMapData';
+import { obfuscateCoordinates, getProtectedRegionLabel } from './utils/imagePrivacy';
 import { Navigation } from './components/Navigation';
 import { Header } from './components/Header';
 import { ArchiveView } from './components/ArchiveView';
@@ -18,8 +18,22 @@ import { HotspotGuideModal } from './components/HotspotGuideModal';
 import { ExportCardModal } from './components/ExportCardModal';
 import { ExplorerQuestModal } from './components/ExplorerQuestModal';
 import { AttendanceRetentionModal } from './components/AttendanceRetentionModal';
+import { SharedMemoLandingView } from './components/SharedMemoLandingView';
+import { InviteEventModal } from './components/InviteEventModal';
 import { Toast } from './components/Toast';
-import { DAILY_NEW_SPECIES_XP_CAP, NEW_SPECIES_XP_REWARD } from './utils/levelPolicy';
+import { DAILY_NEW_SPECIES_XP_CAP, NEW_SPECIES_XP_REWARD, getUnder14DesignFlags } from './utils/levelPolicy';
+import {
+  clearPendingReferralStorage,
+  generateReferralCode,
+  getFreeSlotSummary,
+  getOrCreateReferralCode,
+  readPendingReferralFromUrlOrStorage,
+} from './utils/referralEvent';
+import {
+  resolveRepresentativeIndex,
+  normalizeSpecimenObservations,
+  syncRepresentativeStickerImage,
+} from './utils/representativePhoto';
 
 const DEFAULT_USER_STATS: UserStats = {
   freeScans: 10,
@@ -66,7 +80,22 @@ if (typeof window !== 'undefined') {
   } catch {}
 }
 
+function getShareCodeFromLocation(): string | null {
+  if (typeof window === 'undefined') return null;
+  const match = window.location.pathname.match(/^\/m\/([^/]+)\/?$/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
 export default function App() {
+  // Anonymous shared memo web landing (/m/{code})
+  const [sharedMemoCode, setSharedMemoCode] = useState<string | null>(() => getShareCodeFromLocation());
+
+  useEffect(() => {
+    const handlePopState = () => setSharedMemoCode(getShareCodeFromLocation());
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
   // Navigation tab state (3 tabs: 'archive' | 'lens' | 'map')
   const [currentTab, setCurrentTab] = useState<'archive' | 'lens' | 'map'>('archive');
 
@@ -118,6 +147,10 @@ export default function App() {
   const [isLoginOpen, setIsLoginOpen] = useState(false);
   const [isHotspotsOpen, setIsHotspotsOpen] = useState(false);
   const [isQuestModalOpen, setIsQuestModalOpen] = useState(false);
+  const [isInviteEventOpen, setIsInviteEventOpen] = useState(false);
+  const [pendingUrlReferralCode, setPendingUrlReferralCode] = useState<string>(() =>
+    readPendingReferralFromUrlOrStorage()
+  );
   const [isGlobalExportCardOpen, setIsGlobalExportCardOpen] = useState(false);
   const [globalExportSpecimen, setGlobalExportSpecimen] = useState<Specimen | null>(null);
   const [globalExportMode, setGlobalExportMode] = useState<'specimen' | 'summary'>('specimen');
@@ -145,6 +178,14 @@ export default function App() {
   // Notifications & micro interactions
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [hasNewStickerNotice, setHasNewStickerNotice] = useState(false);
+  type EasterEggPopupItem = {
+    emoji: string;
+    title: string;
+    description: string;
+    subtitle: string;
+  };
+  const [easterEggQueue, setEasterEggQueue] = useState<EasterEggPopupItem[]>([]);
+  const activeEasterEggPopup = easterEggQueue[0] || null;
 
   // Sync to local storage
   useEffect(() => {
@@ -170,23 +211,99 @@ export default function App() {
     setTimeout(() => setToastMessage(null), 3000);
   };
 
+  // Non-badge Easter Eggs evaluator (Pure live-lens time-of-day + 10th live observation per species)
+  const evaluateNonBadgeEasterEggs = (
+    targetSpecimen: Specimen,
+    liveObs: Observation | undefined,
+    statsSnapshot: UserStats
+  ): {
+    nextUnlockedEasterEggs: string[];
+    nextMilestone10SpeciesIds: string[];
+    newPopups: EasterEggPopupItem[];
+  } => {
+    const unlockedEggs = [...(statsSnapshot.unlockedEasterEggs || [])];
+    const milestone10 = [...(statsSnapshot.milestone10SpeciesIds || [])];
+    const newPopups: EasterEggPopupItem[] = [];
+
+    if (targetSpecimen.isPending || !liveObs || liveObs.isCapturedWithLens !== true) {
+      return {
+        nextUnlockedEasterEggs: unlockedEggs,
+        nextMilestone10SpeciesIds: milestone10,
+        newPopups,
+      };
+    }
+
+    // 1. Pure live-lens time-of-day easter eggs (album uploads strictly excluded)
+    const parsedHour = parseInt((liveObs.time || '').split(':')[0] || '', 10);
+    const captureHour = !Number.isNaN(parsedHour) ? parsedHour : new Date().getHours();
+
+    if (captureHour >= 0 && captureHour < 4 && !unlockedEggs.includes('easter_midnight')) {
+      unlockedEggs.push('easter_midnight');
+      newPopups.push({
+        emoji: '🌙',
+        subtitle: '숨은 순간 발견 · 한밤(00~04시)',
+        title: '한밤의 생태 탐험가',
+        description: '모두가 잠든 깊은 밤, 라이브 렌즈로 깨어 있는 자연을 만났어요!',
+      });
+    } else if (captureHour >= 4 && captureHour < 6 && !unlockedEggs.includes('easter_dawn')) {
+      unlockedEggs.push('easter_dawn');
+      newPopups.push({
+        emoji: '🌅',
+        subtitle: '숨은 순간 발견 · 새벽(04~06시)',
+        title: '새벽 첫빛의 목격자',
+        description: '동트기 전 고요한 새벽, 라이브 렌즈로 하루의 첫 생명을 포착했어요!',
+      });
+    }
+
+    // 2. Same species 10th live observation event (fires at most once per species)
+    const liveObsCount = (targetSpecimen.observations || []).filter(
+      (o) => o.isCapturedWithLens === true
+    ).length;
+    const speciesKey = (targetSpecimen.scientificName || targetSpecimen.koreanName || '').trim();
+
+    if (liveObsCount >= 10 && speciesKey && !milestone10.includes(speciesKey)) {
+      milestone10.push(speciesKey);
+      newPopups.push({
+        emoji: '🌿',
+        subtitle: '같은 생물 10번째 라이브 기록',
+        title: `${targetSpecimen.koreanName} 단짝 탐험가`,
+        description: `${targetSpecimen.koreanName}을(를) 라이브 렌즈로 10번 만나며 진짜 단짝이 되었어요!`,
+      });
+    }
+
+    return {
+      nextUnlockedEasterEggs: unlockedEggs,
+      nextMilestone10SpeciesIds: milestone10,
+      newPopups,
+    };
+  };
+
   // Specimen Collection Handler from Lens
   const handleCollectSpecimen = (
     newSpecimen: Specimen,
-    _observation?: Observation,
+    observation?: Observation,
     options?: { suppressAttendanceModal?: boolean }
   ) => {
-    const currentCollected = specimens.filter((s) => s.isCollected && !s.isPending);
+    const currentCollected = specimens.filter((s) => s.isCollected && !s.isPending && !s.isDeleted);
     const existingIdx = specimens.findIndex((s) => s.id === newSpecimen.id || s.koreanName === newSpecimen.koreanName);
+    const existingCollected =
+      existingIdx >= 0 && specimens[existingIdx].isCollected && !specimens[existingIdx].isPending && !specimens[existingIdx].isDeleted;
 
-    // FREE USER 10-SLOT LIMIT CHECK
-    if (!userStats.isProUser && currentCollected.length >= 10 && existingIdx < 0 && !newSpecimen.isPending) {
+    const slotSummary = getFreeSlotSummary(userStats, currentCollected.length);
+    const { under14: isUnder14User } = getUnder14DesignFlags(userAccount);
+
+    // FREE USER DYNAMIC SLOT LIMIT CHECK (10 base + referral bonus slots)
+    if (!userStats.isProUser && currentCollected.length >= slotSummary.totalFreeSlots && !existingCollected && !newSpecimen.isPending) {
       if (!userAccount.isLoggedIn) {
         showToast('로그인하면 더 많은 생물을 기록할 수 있어요!');
         setIsLoginOpen(true);
         return;
       }
-      showToast('무료 도감 10칸이 모두 찼습니다. 이용권을 구독해주세요.');
+      showToast(
+        !isUnder14User && slotSummary.canEarnMoreInvites
+          ? `무료 도감 ${slotSummary.totalFreeSlots}칸이 찼습니다. 친구 초대로 +1칸 받거나 이용권을 확인해 보세요.`
+          : `무료 도감 ${slotSummary.totalFreeSlots}칸이 모두 찼습니다. 이용권을 구독해주세요.`
+      );
       setIsSubscriptionOpen(true);
       return;
     }
@@ -201,9 +318,18 @@ export default function App() {
       return [newSpecimen, ...prev];
     });
 
+    // 5-1 XP 정책: 새 종 등록 +30 XP (포착 10 + 새 종 20), 재포착 0 XP, 하루 최대 10종(300 XP)
+    const isNewSpeciesDiscovery = !newSpecimen.isPending && !existingCollected;
+    const unlockedInviteeBonusNow =
+      isNewSpeciesDiscovery &&
+      Boolean(userStats.inviteeBonusPending && !userStats.inviteeBonusClaimed) &&
+      !isUnder14User;
+
     if (!newSpecimen.isPending) {
       setHasNewStickerNotice(true);
-      if (!options?.suppressAttendanceModal) {
+      if (unlockedInviteeBonusNow) {
+        showToast(`첫 생물 기록 달성! 친구 초대 보너스 무료 +1칸이 추가되었어요 (총 ${slotSummary.totalFreeSlots + 1}칸).`);
+      } else if (!options?.suppressAttendanceModal) {
         showToast(`'${newSpecimen.koreanName}' 도감에 등록되었습니다.`);
         // Show retention modal ("내일도 도감 등록하고 뱃지 받으세요") on successful specimen registration!
         setTimeout(() => {
@@ -214,8 +340,6 @@ export default function App() {
       showToast(`'${newSpecimen.koreanName}' 임시 보관함에 저장되었습니다.`);
     }
 
-    // 5-1 XP 정책: 새 종 등록 +30 XP (포착 10 + 새 종 20), 재포착 0 XP, 하루 최대 10종(300 XP)
-    const isNewSpeciesDiscovery = !newSpecimen.isPending && existingIdx < 0;
     let earnedXp = 0;
     if (isNewSpeciesDiscovery) {
       const todayKey = new Date().toISOString().slice(0, 10);
@@ -237,18 +361,59 @@ export default function App() {
       }
     }
 
-    setUserStats((prev) => ({
-      ...prev,
-      freeScans: !prev.isProUser ? Math.max(0, prev.freeScans - 1) : prev.freeScans,
-      totalScans: prev.totalScans + 1,
-      exp: (prev.exp || 0) + earnedXp,
-    }));
+    const latestObs = observation || newSpecimen.observations?.[0];
+    const nextCollectedTotal = isNewSpeciesDiscovery ? currentCollected.length + 1 : currentCollected.length;
+    const nextTotalSlots = unlockedInviteeBonusNow
+      ? slotSummary.totalFreeSlots + 1
+      : slotSummary.totalFreeSlots;
+    const queuedPopups: EasterEggPopupItem[] = [];
+    setUserStats((prev) => {
+      const eggResult = evaluateNonBadgeEasterEggs(newSpecimen, latestObs, prev);
+      if (eggResult.newPopups.length > 0) {
+        queuedPopups.push(...eggResult.newPopups);
+      }
+      return {
+        ...prev,
+        freeScans: !prev.isProUser ? Math.max(0, nextTotalSlots - nextCollectedTotal) : prev.freeScans,
+        totalScans: prev.totalScans + 1,
+        exp: (prev.exp || 0) + earnedXp,
+        unlockedEasterEggs: eggResult.nextUnlockedEasterEggs,
+        milestone10SpeciesIds: eggResult.nextMilestone10SpeciesIds,
+        inviteeBonusPending: unlockedInviteeBonusNow ? false : prev.inviteeBonusPending,
+        inviteeBonusClaimed: unlockedInviteeBonusNow ? true : prev.inviteeBonusClaimed,
+      };
+    });
+    if (queuedPopups.length > 0) {
+      setEasterEggQueue((q) => [...q, ...queuedPopups]);
+    }
   };
 
   // Update Specimen (e.g. Confirm pending, reclassify, update location/notes)
   const handleUpdateSpecimen = (updated: Specimen) => {
-    setSpecimens((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-    setSelectedSpecimen(updated);
+    const prevMatch = specimens.find((s) => s.id === updated.id);
+    const isValidationOnlyUpdate =
+      prevMatch &&
+      !prevMatch.isDataValidated &&
+      updated.isDataValidated &&
+      prevMatch.koreanName === updated.koreanName &&
+      prevMatch.originalImage === updated.originalImage &&
+      prevMatch.observations?.length === updated.observations?.length &&
+      prevMatch.locationCoord?.name === updated.locationCoord?.name;
+
+    const normalized =
+      updated.observations && updated.observations.length > 0
+        ? normalizeSpecimenObservations(updated.observations, updated.originalImage)
+        : null;
+    const finalUpdated: Specimen = normalized
+      ? {
+          ...updated,
+          observations: normalized.observations,
+          originalImage: normalized.representativeUrl || updated.originalImage,
+        }
+      : updated;
+
+    setSpecimens((prev) => prev.map((s) => (s.id === finalUpdated.id ? finalUpdated : s)));
+    setSelectedSpecimen((prev) => (prev?.id === finalUpdated.id ? finalUpdated : prev));
 
     // Sync any community memos created from this specimen so place & species stay aligned
     try {
@@ -258,15 +423,15 @@ export default function App() {
         if (Array.isArray(parsed)) {
           let changed = false;
           const nextMemos = parsed.map((m) => {
-            if (m.authorId !== 'me' || m.specimenId !== updated.id) return m;
-            const nextPlaceName = updated.locationCoord?.name || m.placeName;
-            const isProtected = m.isProtectedSpecies || detectProtectedSpecies(updated.koreanName);
+            if (m.authorId !== 'me' || m.specimenId !== finalUpdated.id) return m;
+            const nextPlaceName = finalUpdated.locationCoord?.name || m.placeName;
+            const isProtected = m.isProtectedSpecies || isSpecimenProtected(finalUpdated);
             let nextLat = m.lat;
             let nextLng = m.lng;
-            if (typeof updated.locationCoord?.lat === 'number' && typeof updated.locationCoord?.lng === 'number') {
+            if (typeof finalUpdated.locationCoord?.lat === 'number' && typeof finalUpdated.locationCoord?.lng === 'number') {
               const masked = obfuscateCoordinates(
-                updated.locationCoord.lat,
-                updated.locationCoord.lng,
+                finalUpdated.locationCoord.lat,
+                finalUpdated.locationCoord.lng,
                 isProtected
               );
               nextLat = masked.lat;
@@ -275,11 +440,17 @@ export default function App() {
             changed = true;
             return {
               ...m,
-              speciesKoreanName: updated.koreanName,
-              speciesScientificName: updated.scientificName,
-              category: updated.category || m.category,
+              speciesKoreanName: finalUpdated.koreanName,
+              speciesScientificName: finalUpdated.scientificName,
+              category: finalUpdated.category || m.category,
               placeName: nextPlaceName,
-              regionLabel: isProtected ? `${nextPlaceName.split(' ')[0]} 광역 권역` : nextPlaceName,
+              regionLabel: isProtected
+                ? getProtectedRegionLabel(
+                    nextPlaceName,
+                    finalUpdated.locationCoord?.city,
+                    finalUpdated.locationCoord?.district
+                  )
+                : nextPlaceName,
               lat: nextLat,
               lng: nextLng,
               isProtectedSpecies: isProtected,
@@ -292,7 +463,9 @@ export default function App() {
       }
     } catch {}
 
-    showToast(`'${updated.koreanName}' 정보가 업데이트되었습니다.`);
+    if (!isValidationOnlyUpdate) {
+      showToast(`'${finalUpdated.koreanName}' 정보가 업데이트되었습니다.`);
+    }
   };
 
   const handleDeleteSpecimen = (specimenId: string) => {
@@ -307,18 +480,37 @@ export default function App() {
     setSpecimens((prev) =>
       prev.map((s) => {
         if (s.id === specimenId) {
-          const obsList = s.observations ? [...s.observations] : [];
+          const prevList = s.observations ? [...s.observations] : [];
+          const prevRepIndex = resolveRepresentativeIndex(prevList, s.originalImage);
+          const isDeletingRep = observationIndex === prevRepIndex;
+
+          const obsList = [...prevList];
           if (obsList.length > 0 && observationIndex >= 0 && observationIndex < obsList.length) {
             obsList.splice(observationIndex, 1);
           }
-          const nextOriginal =
-            obsList.length > 0
-              ? obsList[0].photoUrl || s.originalImage || ''
-              : s.originalImage || '';
+
+          let nextObservations = obsList;
+          let nextOriginal = s.originalImage || '';
+          let nextSticker = s.stickerImage;
+
+          if (obsList.length > 0) {
+            const normalized = normalizeSpecimenObservations(
+              obsList,
+              isDeletingRep ? undefined : s.originalImage,
+              isDeletingRep ? 0 : undefined
+            );
+            nextObservations = normalized.observations;
+            nextOriginal = normalized.representativeUrl || obsList[0].photoUrl || nextOriginal;
+            if (isDeletingRep) {
+              nextSticker = syncRepresentativeStickerImage(s.stickerImage, s.originalImage, nextOriginal);
+            }
+          }
+
           const updated: Specimen = {
             ...s,
-            observations: obsList,
+            observations: nextObservations,
             originalImage: nextOriginal,
+            stickerImage: nextSticker,
           };
           if (selectedSpecimen?.id === specimenId) {
             setSelectedSpecimen(updated);
@@ -355,15 +547,59 @@ export default function App() {
     showToast(`${specimenIds.length}개의 기록이 휴지통으로 이동되었습니다.`);
   };
 
-  // Add observation log to existing specimen
+  // Add observation log to existing specimen (preserves single existing representative image)
   const handleAddObservation = (specimenId: string, observation: Observation) => {
     setSpecimens((prev) =>
       prev.map((s) => {
         if (s.id === specimenId) {
-          return {
-            ...s,
-            observations: [observation, ...(s.observations || [])],
+          const existingObs = s.observations && s.observations.length > 0 ? [...s.observations] : [];
+          if (existingObs.length === 0 && s.originalImage) {
+            existingObs.push({
+              id: `obs-origin-${s.id}`,
+              date: new Date().toISOString().split('T')[0].replace(/-/g, '.'),
+              time: '10:00',
+              location: s.locationCoord?.name || s.habitatType || '야생 생태 관찰지',
+              weather: '☀️ 맑음',
+              temperature: '24°C',
+              photoUrl: s.originalImage,
+              isRepresentative: true,
+              memo: '대표 관찰 사진 포착',
+            });
+          }
+          const hasExistingRep = existingObs.length > 0;
+          const nextObsItem: Observation = {
+            ...observation,
+            isRepresentative: !hasExistingRep,
           };
+          const combined = [...existingObs, nextObsItem];
+          const normalized = normalizeSpecimenObservations(
+            combined,
+            hasExistingRep ? s.originalImage : nextObsItem.photoUrl
+          );
+          const updated: Specimen = {
+            ...s,
+            originalImage: normalized.representativeUrl || s.originalImage || nextObsItem.photoUrl,
+            observations: normalized.observations,
+          };
+          if (selectedSpecimen?.id === specimenId) {
+            setSelectedSpecimen(updated);
+          }
+          const queuedPopups: EasterEggPopupItem[] = [];
+          setUserStats((statsPrev) => {
+            const eggResult = evaluateNonBadgeEasterEggs(updated, nextObsItem, statsPrev);
+            if (eggResult.newPopups.length > 0) {
+              queuedPopups.push(...eggResult.newPopups);
+            }
+            return {
+              ...statsPrev,
+              unlockedEasterEggs: eggResult.nextUnlockedEasterEggs,
+              milestone10SpeciesIds: eggResult.nextMilestone10SpeciesIds,
+            };
+          });
+          if (queuedPopups.length > 0) {
+            setEasterEggQueue((q) => [...q, ...queuedPopups]);
+          }
+          return updated;
         }
         return s;
       })
@@ -389,6 +625,9 @@ export default function App() {
 
     if (payload?.isNewSignup) {
       const nextPersona = payload.selectedPersona || 'general';
+      const isUnder14Signup = Boolean(payload.account?.isUnder14 || payload.account?.ageGroup === 'under14');
+      const appliedRef = !isUnder14Signup ? payload.appliedReferralCode?.trim() : '';
+      const myReferralCode = generateReferralCode(payload.account);
       setUserStats((prev) => ({
         ...prev,
         isProUser: false,
@@ -400,7 +639,14 @@ export default function App() {
         preferredLocations: payload.preferredLocations,
         visitFrequency: payload.visitFrequency,
         purposes: payload.purposes,
+        referralCode: myReferralCode,
+        referredByCode: appliedRef || undefined,
+        inviteeBonusPending: Boolean(appliedRef),
+        inviteeBonusClaimed: false,
+        referralInvites: [],
       }));
+      clearPendingReferralStorage();
+      setPendingUrlReferralCode('');
       // 신규 가입 완료(A-12) 시 도감은 0 / 10칸 상태로 시작 (A-02d 샘플 카드는 저장하지 않음)
       setSpecimens(INITIAL_SPECIMENS.map((s) => ({ ...s, isCollected: false })));
     } else if (payload?.selectedPersona) {
@@ -434,13 +680,20 @@ export default function App() {
       const enrichedPresets: Specimen[] = INITIAL_SPECIMENS.map((preset) => {
         const guestEntry = guestMap.get(preset.id);
         if (guestEntry) {
+          const mergedObs =
+            guestEntry.observations && guestEntry.observations.length > 0
+              ? guestEntry.observations
+              : (preset.observations && preset.observations.length > 0 ? preset.observations : []);
+          const nextOriginal = guestEntry.originalImage || preset.originalImage;
+          const normalized = mergedObs.length > 0
+            ? normalizeSpecimenObservations(mergedObs, nextOriginal)
+            : null;
           return {
             ...preset,
             isCollected: true,
-            observations:
-              guestEntry.observations && guestEntry.observations.length > 0
-                ? guestEntry.observations
-                : (preset.observations && preset.observations.length > 0 ? preset.observations : []),
+            originalImage: normalized?.representativeUrl || nextOriginal,
+            stickerImage: guestEntry.stickerImage || preset.stickerImage,
+            observations: normalized ? normalized.observations : mergedObs,
           };
         }
         return {
@@ -514,6 +767,22 @@ export default function App() {
   const totalCount = activeSpecimens.length;
   const pendingCount = activeSpecimens.filter((s) => s.isPending).length;
 
+  // Render 19-B / 19-C standalone web landing when opened at /m/{code}
+  if (sharedMemoCode) {
+    return (
+      <SharedMemoLandingView
+        shareCode={sharedMemoCode}
+        onBackToApp={() => {
+          if (typeof window !== 'undefined') {
+            window.history.pushState({}, '', '/');
+          }
+          setSharedMemoCode(null);
+          setCurrentTab('map');
+        }}
+      />
+    );
+  }
+
   return (
     <div className={`relative ${currentTab === 'map' || currentTab === 'lens' ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'} bg-[#fbfbfb] text-[#202320] flex flex-col antialiased select-none`}>
       {/* Toast Notification */}
@@ -552,6 +821,7 @@ export default function App() {
             }
             onOpenQuestModal={() => setIsQuestModalOpen(true)}
             onOpenSubscriptionModal={() => setIsSubscriptionOpen(true)}
+            onOpenInviteEvent={() => setIsInviteEventOpen(true)}
             userAccount={userAccount}
             onOpenLoginModal={() => setIsLoginOpen(true)}
             onDetailCategoryChange={setIsArchiveDetailOpen}
@@ -577,6 +847,7 @@ export default function App() {
               setCurrentTab('archive');
             }}
             onOpenPaywall={() => setIsSubscriptionOpen(true)}
+            onOpenInviteEvent={() => setIsInviteEventOpen(true)}
           />
         )}
 
@@ -670,6 +941,10 @@ export default function App() {
           onUpdateAccount={(updated) => setUserAccount((prev) => ({ ...prev, ...updated }))}
           onOpenLoginModal={() => setIsLoginOpen(true)}
           onOpenSubscriptionModal={() => setIsSubscriptionOpen(true)}
+          onOpenInviteEvent={() => {
+            setIsMyPageOpen(false);
+            setIsInviteEventOpen(true);
+          }}
           onOpenMapSettings={() => {
             setIsMyPageOpen(false);
             setCurrentTab('map');
@@ -686,14 +961,34 @@ export default function App() {
         onClose={() => setIsSubscriptionOpen(false)}
         userStats={userStats}
         userAccount={userAccount}
+        collectedCount={collectedCount}
+        onOpenInviteEvent={() => {
+          setIsSubscriptionOpen(false);
+          setIsInviteEventOpen(true);
+        }}
         onSubscribe={(planType) => {
+          const summary = getFreeSlotSummary(userStats, collectedCount);
           setUserStats((prev) => ({
             ...prev,
             isProUser: planType !== 'free',
             planType: planType,
-            freeScans: planType !== 'free' ? 9999 : 10,
+            freeScans: planType !== 'free' ? 9999 : Math.max(0, summary.totalFreeSlots - collectedCount),
           }));
         }}
+        onShowToast={showToast}
+      />
+
+      {/* Launch Referral Event Modal (+1 Free Slot for Inviter & Invitee, max 5) */}
+      <InviteEventModal
+        isOpen={isInviteEventOpen}
+        onClose={() => setIsInviteEventOpen(false)}
+        userStats={{
+          ...userStats,
+          referralCode: getOrCreateReferralCode(userStats, userAccount),
+        }}
+        userAccount={userAccount}
+        collectedCount={collectedCount}
+        onUpdateStats={(patch) => setUserStats((prev) => ({ ...prev, ...patch }))}
         onShowToast={showToast}
       />
 
@@ -721,6 +1016,7 @@ export default function App() {
           userAccount={userAccount}
           initialPersona={userStats.persona || 'general'}
           initialStep={onboardingInitialStep}
+          initialReferralCode={pendingUrlReferralCode}
         />
       )}
 
@@ -768,6 +1064,37 @@ export default function App() {
           setCurrentTab('lens');
         }}
       />
+
+      {/* Non-badge Pure Easter Egg Popup Queue (Time-of-day 00~04 / 04~06 & Same species 10th live observation) */}
+      {activeEasterEggPopup && (
+        <div
+          className="fixed inset-0 z-[130] bg-black/50 backdrop-blur-xs flex items-center justify-center p-5"
+          onClick={() => setEasterEggQueue((q) => q.slice(1))}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white rounded-[28px] p-6 text-center shadow-2xl border border-[#e6e9e5] space-y-4"
+          >
+            <div className="w-16 h-16 rounded-2xl bg-[#f4fbdd] border border-[#c4eb43] flex items-center justify-center text-3xl mx-auto">
+              {activeEasterEggPopup.emoji}
+            </div>
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-bold text-[#6d8911]">{activeEasterEggPopup.subtitle}</p>
+              <h3 className="text-[20px] font-bold text-[#202320]">{activeEasterEggPopup.title}</h3>
+              <p className="text-[13px] text-[#626961] leading-relaxed break-keep">
+                {activeEasterEggPopup.description}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setEasterEggQueue((q) => q.slice(1))}
+              className="w-full h-12 rounded-2xl bg-black hover:bg-[#202320] text-white text-[14px] font-bold cursor-pointer"
+            >
+              확인
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

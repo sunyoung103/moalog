@@ -15,6 +15,7 @@ interface GestureArchiveCollectionProps {
   onSelectCategory?: (category: SpecimenCategory) => void;
   groupingMode?: 'category' | 'order';
   selectedOrderFilter?: string;
+  flatSort?: boolean;
   onOpenCategoryDetail?: (category: SpecimenCategory) => void;
 }
 
@@ -277,6 +278,7 @@ export const GestureArchiveCollection: React.FC<GestureArchiveCollectionProps> =
   onSelectCategory,
   groupingMode = 'category',
   selectedOrderFilter = 'all',
+  flatSort = false,
   onOpenCategoryDetail,
 }) => {
   // -------------------------------------------------------------
@@ -346,6 +348,19 @@ export const GestureArchiveCollection: React.FC<GestureArchiveCollectionProps> =
     if (filteredList.length === 0) return [];
 
     if (groupingMode === 'category') {
+      if (flatSort) {
+        return [
+          {
+            id: 'flat-all',
+            indexStr: '01',
+            koreanName: '전체 기록',
+            latinName: 'ALL SPECIMENS',
+            shortDesc: '',
+            specimens: filteredList,
+          },
+        ];
+      }
+
       const categoryOrder: string[] = [
         'plants',
         'insects',
@@ -446,7 +461,7 @@ export const GestureArchiveCollection: React.FC<GestureArchiveCollectionProps> =
 
       return groups;
     }
-  }, [filteredList, groupingMode, selectedOrderFilter]);
+  }, [filteredList, groupingMode, selectedOrderFilter, flatSort]);
 
   // Deterministic micro-tilt angle for tactile sticker realism (-2.4deg to +2.4deg)
   const getStickerTilt = (id: string, index: number): number => {
@@ -1030,7 +1045,7 @@ export const GestureArchiveCollection: React.FC<GestureArchiveCollectionProps> =
               {/* C-01 Clean Group Header: Colored bar (in category mode) + Name + Count on Left, 자세히 > on Right */}
               <div className="flex items-center justify-between mb-3 px-0.5 select-none">
                 <div className="flex items-center gap-2 min-w-0">
-                  {groupingMode === 'category' && (
+                  {groupingMode === 'category' && !flatSort && (
                     <span
                       className="w-[3px] h-4 rounded-full shrink-0"
                       style={{ backgroundColor: groupRim.bar }}

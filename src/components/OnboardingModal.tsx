@@ -20,6 +20,7 @@ import { NaturalistPersona, UserAccount } from '../types';
 import { NATURALIST_PERSONAS } from '../data/hotspots';
 import { PersonaBadgeIcon } from './PersonaBadgeIcon';
 import yellowCosmosPhoto from '../assets/specimens/unsplash_4ByFHyNdoD4.png';
+import { isValidReferralCodeFormat, normalizeReferralCode } from '../utils/referralEvent';
 
 export type OnboardingFlowStep =
   | 'splash'
@@ -45,6 +46,7 @@ export interface OnboardingCompletePayload {
   purposes?: string[];
   account?: UserAccount;
   isNewSignup?: boolean;
+  appliedReferralCode?: string;
 }
 
 export interface OnboardingModalProps {
@@ -53,6 +55,7 @@ export interface OnboardingModalProps {
   userAccount?: UserAccount;
   initialPersona?: NaturalistPersona;
   initialStep?: OnboardingFlowStep;
+  initialReferralCode?: string;
 }
 
 type AuthSheetMode =
@@ -171,6 +174,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   userAccount,
   initialPersona,
   initialStep = 'splash',
+  initialReferralCode = '',
 }) => {
   const [step, setStep] = useState<OnboardingFlowStep>(initialStep);
   const [enteredViaDemo, setEnteredViaDemo] = useState(false);
@@ -205,6 +209,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   // Post-signup onboarding questions (A-04 ~ A-08)
   const [nickname, setNickname] = useState('');
   const [nicknameError, setNicknameError] = useState('');
+  const [referralInput, setReferralInput] = useState(initialReferralCode);
+  const [referralError, setReferralError] = useState('');
   const [selectedLocations, setSelectedLocations] = useState<string[]>([]);
   const [selectedFrequency, setSelectedFrequency] = useState<string>('');
   const [selectedPurposes, setSelectedPurposes] = useState<string[]>([]);
@@ -424,8 +430,14 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
       setNicknameError(err);
       return;
     }
+    const trimmedRef = referralInput.trim();
+    if (trimmedRef && signupAgeGroup !== 'under14' && !isValidReferralCodeFormat(trimmedRef)) {
+      setReferralError('초대 코드 형식을 확인해 주세요 (예: MOA-AB12)');
+      return;
+    }
     const cleanNick = nickname.trim();
     setNicknameError('');
+    setReferralError('');
     setPendingAccount((prev) =>
       prev
         ? {
@@ -452,6 +464,10 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const handleFinishOnboarding = (targetTab: 'archive' | 'lens') => {
     const chosenPersona: NaturalistPersona = selectedPersona || 'general';
     const cleanNick = nickname.trim() || pendingAccount?.nickname || '탐험가';
+    const normalizedRef =
+      signupAgeGroup !== 'under14' && referralInput.trim() && isValidReferralCodeFormat(referralInput.trim())
+        ? normalizeReferralCode(referralInput.trim())
+        : undefined;
     const finalAccount: UserAccount = pendingAccount
       ? {
           ...pendingAccount,
@@ -480,6 +496,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
       purposes: selectedPurposes,
       account: finalAccount,
       isNewSignup: true,
+      appliedReferralCode: normalizedRef,
     });
   };
 
@@ -1343,6 +1360,34 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   </p>
                 )}
               </div>
+
+              {signupAgeGroup !== 'under14' && (
+                <div className="pt-1 space-y-1.5">
+                  <label className="text-[13px] font-semibold text-[#8c948a] block">
+                    친구 초대 코드 <span className="font-normal">· 선택 (첫 기록 시 +1칸)</span>
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={12}
+                    value={referralInput}
+                    onChange={(e) => {
+                      setReferralInput(e.target.value.toUpperCase());
+                      if (referralError) setReferralError('');
+                    }}
+                    placeholder="예: MOA-AB12"
+                    className={`w-full py-2.5 bg-transparent border-b text-[16px] font-mono font-bold text-[#202320] placeholder:text-[#a5aca4] focus:outline-none transition-colors ${
+                      referralError ? 'border-[#ff5100]' : 'border-[#e6e9e5] focus:border-black'
+                    }`}
+                  />
+                  {referralError ? (
+                    <p className="text-[12px] font-semibold text-[#ff5100]">{referralError}</p>
+                  ) : referralInput.trim() && isValidReferralCodeFormat(referralInput.trim()) ? (
+                    <p className="text-[12px] font-semibold text-[#6d8911]">
+                      출시 이벤트 초대 코드 적용됨 · 첫 생물 1종 기록 시 +1칸 증정
+                    </p>
+                  ) : null}
+                </div>
+              )}
             </div>
 
             <div className="px-4 pb-6 pt-2 bg-[#fbfbfb] shrink-0">
@@ -1759,6 +1804,17 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     <div key={idx} className="h-1.5 rounded-full bg-[#f4f5f4]" />
                   ))}
                 </div>
+                {signupAgeGroup !== 'under14' &&
+                referralInput.trim() &&
+                isValidReferralCodeFormat(referralInput.trim()) ? (
+                  <p className="text-[12px] font-semibold text-[#6d8911] pt-1 border-t border-[#f4f5f4]">
+                    초대 이벤트 적용 중 · 첫 생물 1종을 기록하면 +1칸이 열려요
+                  </p>
+                ) : (
+                  <p className="text-[12px] text-[#8c948a] pt-1 border-t border-[#f4f5f4]">
+                    가입 혜택 무료 10칸 · 나의 도감 상단에서 진행 현황을 확인할 수 있어요
+                  </p>
+                )}
               </div>
 
               <p className="text-[13px] text-[#626961] text-center">

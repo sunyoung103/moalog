@@ -33,6 +33,7 @@ import {
   NEW_SPECIES_XP_REWARD,
   DAILY_NEW_SPECIES_XP_CAP,
 } from '../utils/levelPolicy';
+import { getFreeSlotSummary } from '../utils/referralEvent';
 import { getExplorerTitleInfo } from '../utils/explorerTitles';
 import {
   assessImageQuality,
@@ -40,6 +41,7 @@ import {
   imageUrlToBase64,
   ImageQualityReport,
 } from '../utils/imageQuality';
+import { computePhotoGrade } from '../utils/artScore';
 
 const HexGradeBadge: React.FC<{ grade: string; size?: 'md' | 'sm' }> = ({ grade, size = 'md' }) => {
   const g = (grade || 'B').toUpperCase();
@@ -50,7 +52,11 @@ const HexGradeBadge: React.FC<{ grade: string; size?: 'md' | 'sm' }> = ({ grade,
       ? 'from-[#fde68a] via-[#f59e0b] to-[#b45309]'
       : g === 'B'
       ? 'from-[#f1f5f9] via-[#cbd5e1] to-[#64748b]'
-      : 'from-[#a1a1aa] via-[#71717a] to-[#3f3f46]';
+      : g === 'C'
+      ? 'from-[#a1a1aa] via-[#71717a] to-[#3f3f46]'
+      : g === 'D'
+      ? 'from-[#fdba74] via-[#f97316] to-[#c2410c]'
+      : 'from-[#fca5a5] via-[#ef4444] to-[#b91c1c]';
 
   const dim = size === 'sm' ? 'w-5 h-5 text-[9px]' : 'w-7 h-7 text-[13px]';
   return (
@@ -80,6 +86,7 @@ interface LensViewProps {
   onSelectSpecimen?: (specimen: Specimen) => void;
   onNavigateToArchive: () => void;
   onOpenPaywall: () => void;
+  onOpenInviteEvent?: () => void;
   isOnboarding?: boolean;
   onOnboardingComplete?: (specimen: Specimen, capturedImage: string) => void;
   onOnboardingBack?: () => void;
@@ -312,6 +319,7 @@ type CaptureFlowScreen =
   | 'low_confidence' // B-08
   | 'not_found' // B-08b
   | 'offline' // B-09
+  | 'reanalysis_failed' // B-10e1
   | 'result'; // B-10 ('ready' | 'analyzing' | 'done')
 
 interface CandidateOption {
@@ -371,6 +379,7 @@ export const LensView: React.FC<LensViewProps> = ({
   onSelectSpecimen,
   onNavigateToArchive,
   onOpenPaywall,
+  onOpenInviteEvent,
   isOnboarding = false,
   onOnboardingComplete,
   onOnboardingBack,
@@ -447,11 +456,19 @@ export const LensView: React.FC<LensViewProps> = ({
   const [manualSearchQuery, setManualSearchQuery] = useState('');
   const [manualCategory, setManualCategory] = useState('all');
 
-  // Quota / Paywall sheets
+  // Quota / Paywall / Reanalysis / P15 states
   const [isFlow16LimitModalOpen, setIsFlow16LimitModalOpen] = useState(false);
   const [flow16SelectedPlan, setFlow16SelectedPlan] = useState<'yearly' | 'monthly' | 'lifetime'>('yearly');
   const [isLivePaywallOpen, setIsLivePaywallOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [reanalysisStatus, setReanalysisStatus] = useState<'idle' | 'reanalyzing' | 'done' | 'failed'>('idle');
+  const [lastReanalysisArgs, setLastReanalysisArgs] = useState<{
+    croppedUrl: string;
+    hintName: string;
+    isAlbum: boolean;
+    focusCropNote: string;
+  } | null>(null);
+  const [isTenSlotsCelebrationOpen, setIsTenSlotsCelebrationOpen] = useState(false);
 
   // Environment data
   const [liveCoords, setLiveCoords] = useState<{ lat: number; lng: number } | null>(null);
@@ -478,6 +495,8 @@ export const LensView: React.FC<LensViewProps> = ({
     [existingSpecimens]
   );
   const collectedCount = collectedSpecimens.length;
+  const slotSummary = getFreeSlotSummary(userStats, collectedCount);
+  const { under14: isUnder14 } = getUnder14DesignFlags(userAccount);
   const currentPreset = SCAN_PRESETS[selectedPresetIndex];
   const { showShare } = getUnder14DesignFlags(userAccount);
 
@@ -651,33 +670,30 @@ export const LensView: React.FC<LensViewProps> = ({
     [combinedAlbumItems]
   );
 
-  // Appraisal score helper
+  // Appraisal score helper (4대 지표: 배율 · 시선 · 배경 · 선명도, 각 25점 만점 총 100점)
   const getArtScore = (name: string, confidence: number) => {
     let seed = 0;
     for (let i = 0; i < name.length; i++) seed += name.charCodeAt(i);
-    const pose = 16 + (seed % 5);
-    const size = 16 + ((seed * 3) % 5);
-    const direction = 16 + ((seed * 7) % 5);
-    const background = 16 + ((seed * 11) % 5);
-    const clarity = 16 + ((seed * 13) % 5);
-    const rawTotal = pose + size + direction + background + clarity;
+    const scale = 20 + (seed % 6);
+    const gaze = 20 + ((seed * 3) % 6);
+    const background = 20 + ((seed * 7) % 6);
+    const sharpness = 20 + ((seed * 11) % 6);
+    const rawTotal = scale + gaze + background + sharpness;
     const total = Math.min(99, Math.max(confidence >= 85 ? 86 : 72, rawTotal));
-    let grade: 'S' | 'A' | 'B' | 'C' = 'B';
-    let feedbackTip = '주황빛 꽃잎이나 생물의 특징이 자연스럽게 잘 담겼어요.';
+    const grade = computePhotoGrade(total);
+    let feedbackTip = '배율과 초점이 안정적으로 맞춰져 생물의 특징이 잘 담겼어요.';
     if (total >= 90) {
-      grade = 'S';
-      feedbackTip = `${name}의 특징이 사선 구도로 또렷하게 담겨 생동감이 살아 있어요.`;
+      feedbackTip = `${name}의 배율과 시선, 선명도가 조화를 이뤄 도감 대표 표본으로 손색없어요.`;
     } else if (total >= 80) {
-      grade = 'A';
-      feedbackTip = `자연광 아래에서 ${name}의 색감과 윤곽이 깔끔하게 기록되었어요.`;
-    } else if (total >= 70) {
-      grade = 'B';
-      feedbackTip = '가까이 다가가 정면에서 다시 담으면 더 높은 점수를 받을 수 있어요.';
+      feedbackTip = `자연광 아래에서 ${name}의 색감과 배경 분리가 깔끔하게 기록되었어요.`;
+    } else if (total >= 68) {
+      feedbackTip = '한 걸음 더 다가가 배율을 높이고 눈·꽃술에 초점을 맞추면 더 높은 점수를 받을 수 있어요.';
+    } else if (total >= 52) {
+      feedbackTip = '배경이 덜 복잡한 각도에서 초점을 고정해 촬영해 보세요.';
     } else {
-      grade = 'C';
-      feedbackTip = '조금 더 밝은 곳에서 초점을 맞춰 촬영해 보세요.';
+      feedbackTip = '배율·구도나 선명도가 낮습니다. 피사체에 다가가 다시 촬영해 보세요.';
     }
-    return { total, grade, feedbackTip };
+    return { scale, gaze, background, sharpness, total, grade, feedbackTip };
   };
 
   // Pinch zoom handlers
@@ -762,15 +778,22 @@ export const LensView: React.FC<LensViewProps> = ({
     hintName: string,
     fromAlbum = false,
     presetOverride?: PresetType,
-    options?: { forceGemini?: boolean; focusCropNote?: string }
+    options?: { forceGemini?: boolean; isReanalysis?: boolean; focusCropNote?: string }
   ) => {
     const focusInfo = lastFocusPercentRef.current;
     const basePreset = presetOverride || currentPreset;
     const nowMs = Date.now();
     const isDemoPresetShot = !fromAlbum && !hasCameraStream && !customPhotoUrl && !options?.forceGemini;
+    const isReanalysis = Boolean(options?.isReanalysis);
+
+    if (isReanalysis) {
+      setReanalysisStatus('reanalyzing');
+    } else {
+      setReanalysisStatus('idle');
+    }
 
     setScanningPreviewUrl(targetImageUrl);
-    setAnalysisStageText('gen_bio');
+    setAnalysisStageText(isReanalysis ? 'gemini_retry' : 'gen_bio');
     setIsAnalyzing(true);
 
     const saveAsOfflineShot = () => {
@@ -979,10 +1002,16 @@ export const LensView: React.FC<LensViewProps> = ({
             const s2Json = await s2Res.json();
             if (s2Json.success && s2Json.data) {
               finalResult = s2Json.data;
-              stage2Engine = s2Json.engine || 'gemini-4-hydrogen';
+              stage2Engine = s2Json.engine || 'gemini-2.5-flash';
             }
           } else {
             const errBody = await s2Res.json().catch(() => ({}));
+            if (isReanalysis) {
+              setIsAnalyzing(false);
+              setReanalysisStatus('failed');
+              setCaptureFlow('reanalysis_failed');
+              return;
+            }
             if (!finalResult) {
               if (s2Res.status === 503 || errBody?.errorCode === 'GEMINI_NOT_CONFIGURED') {
                 setToastMessage('Gemini API 키 연결을 확인한 뒤 다시 시도해 주세요.');
@@ -992,6 +1021,12 @@ export const LensView: React.FC<LensViewProps> = ({
             }
           }
         } catch {
+          if (isReanalysis) {
+            setIsAnalyzing(false);
+            setReanalysisStatus('failed');
+            setCaptureFlow('reanalysis_failed');
+            return;
+          }
           if (!finalResult) {
             saveAsOfflineShot();
             return;
@@ -1002,8 +1037,17 @@ export const LensView: React.FC<LensViewProps> = ({
       setIsAnalyzing(false);
 
       if (!finalResult) {
+        if (isReanalysis) {
+          setReanalysisStatus('failed');
+          setCaptureFlow('reanalysis_failed');
+          return;
+        }
         saveAsOfflineShot();
         return;
+      }
+
+      if (isReanalysis) {
+        setReanalysisStatus('done');
       }
 
       if (finalResult.isHuman) {
@@ -1143,6 +1187,12 @@ export const LensView: React.FC<LensViewProps> = ({
       setRegisteredSpecimen(null);
       setCaptureFlow('result');
     } catch {
+      if (isReanalysis) {
+        setIsAnalyzing(false);
+        setReanalysisStatus('failed');
+        setCaptureFlow('reanalysis_failed');
+        return;
+      }
       saveAsOfflineShot();
     }
   };
@@ -1200,8 +1250,8 @@ export const LensView: React.FC<LensViewProps> = ({
     );
     const isNewDiscovery = !existingMatch || !existingMatch.isCollected || existingMatch.isPending;
 
-    // 10-slot limit check before registration
-    if (!isProUser && collectedCount >= 10 && (!existingMatch || !existingMatch.isCollected)) {
+    // Dynamic free-slot limit check before registration (10 base + referral bonus slots)
+    if (!isProUser && collectedCount >= slotSummary.totalFreeSlots && (!existingMatch || !existingMatch.isCollected)) {
       const tempScore = getArtScore(displayName, activeShot.confidence);
       const tempObs: Observation = {
         id: `obs-${Date.now()}`,
@@ -1212,6 +1262,7 @@ export const LensView: React.FC<LensViewProps> = ({
         temperature: liveEnv.temperature,
         photoUrl: activeShot.imageUrl,
         seasonLabel: activeShot.isAlbum ? '앨범 기록' : '실시간 포착',
+        isCapturedWithLens: !activeShot.isAlbum,
         focusPoint: activeShot.focusPoint,
         focusAfMode: activeShot.focusAfMode,
         photoScore: tempScore.total,
@@ -1220,9 +1271,13 @@ export const LensView: React.FC<LensViewProps> = ({
         identificationMeta: activeShot.identificationMeta,
         memo: `${displayName} 관찰 기록`,
       };
+      const maxPendingNo = existingSpecimens.reduce((max, s) => {
+        const n = parseInt((s.number || '').replace(/\D/g, ''), 10);
+        return Number.isFinite(n) ? Math.max(max, n) : max;
+      }, 0);
       const pendingSp: Specimen = {
         id: `sp-${Date.now()}`,
-        number: `No.${String(collectedCount + 1).padStart(3, '0')}`,
+        number: `No.${String(maxPendingNo + 1).padStart(3, '0')}`,
         koreanName: displayName,
         scientificName: displayScientific,
         category: displayCategory,
@@ -1322,7 +1377,9 @@ export const LensView: React.FC<LensViewProps> = ({
       weather: activeShot.isAlbum ? '' : liveEnv.weather,
       temperature: activeShot.isAlbum ? '' : liveEnv.temperature,
       photoUrl: activeShot.imageUrl,
+      isRepresentative: true,
       seasonLabel: activeShot.isAlbum ? '앨범 기록' : '실시간 포착',
+      isCapturedWithLens: !activeShot.isAlbum,
       focusPoint: activeShot.focusPoint,
       focusAfMode: activeShot.focusAfMode,
       photoScore: finalScore,
@@ -1335,9 +1392,31 @@ export const LensView: React.FC<LensViewProps> = ({
     const isAnimal = ['birds', 'mammals', 'insects', 'amphibians', 'reptiles', 'fishes'].includes(displayCategory);
     const defaultTax = [isAnimal ? '동물계' : '식물계', displayFamily, displayName];
 
+    const prevObservations = (existingMatch?.observations || []).map((obs) => ({
+      ...obs,
+      isRepresentative: false,
+    }));
+    if (existingMatch?.isCollected && existingMatch?.originalImage && prevObservations.length === 0) {
+      prevObservations.push({
+        id: `obs-origin-${existingMatch.id}`,
+        date: getFormattedNow().date,
+        time: getFormattedNow().time,
+        location: existingMatch.locationCoord?.name || existingMatch.habitatType || '야생 생태 관찰지',
+        weather: '☀️ 맑음',
+        temperature: '24°C',
+        photoUrl: existingMatch.originalImage,
+        isRepresentative: false,
+        memo: '기존 관찰 사진',
+      });
+    }
+
+    const maxExistingNo = existingSpecimens.reduce((max, s) => {
+      const n = parseInt((s.number || '').replace(/\D/g, ''), 10);
+      return Number.isFinite(n) ? Math.max(max, n) : max;
+    }, 0);
     const specimenToSave: Specimen = {
       id: existingMatch ? existingMatch.id : `sp-${Date.now()}`,
-      number: existingMatch ? existingMatch.number : `No.${String(existingSpecimens.length + 1).padStart(3, '0')}`,
+      number: existingMatch ? existingMatch.number : `No.${String(maxExistingNo + 1).padStart(3, '0')}`,
       koreanName: displayName,
       scientificName: displayScientific,
       category: displayCategory,
@@ -1347,7 +1426,7 @@ export const LensView: React.FC<LensViewProps> = ({
       isPending: false,
       isLive: activeShot.isLive,
       confidence: activeShot.confidence || 96,
-      stickerImage: existingMatch?.stickerImage || activeShot.imageUrl,
+      stickerImage: activeShot.imageUrl,
       originalImage: activeShot.imageUrl,
       colorPalette: aiData.colorPalette || ['#4D7C0F', '#EAB308', '#14532D'],
       taxonomyPath: aiData.taxonomyPath || defaultTax,
@@ -1356,7 +1435,7 @@ export const LensView: React.FC<LensViewProps> = ({
       wikiSummary: aiData.wikiSummary || `${displayName} 관찰 기록입니다.`,
       wikiUrl: aiData.wikiUrl || '',
       seasonalTip: aiData.seasonalTip || '',
-      observations: existingMatch ? [newObs, ...(existingMatch.observations || [])] : [newObs],
+      observations: existingMatch ? [newObs, ...prevObservations] : [newObs],
       locationCoord: {
         name: liveEnv.name,
         city: liveEnv.city,
@@ -1399,6 +1478,16 @@ export const LensView: React.FC<LensViewProps> = ({
       try {
         confetti({ particleCount: 36, spread: 58, origin: { y: 0.7 } });
       } catch {}
+    }
+
+    // P15: Show slot completion celebration (no paywall on completion species!)
+    if (!isProUser && isNewDiscovery && collectedCount + 1 === slotSummary.totalFreeSlots) {
+      setTimeout(() => {
+        try {
+          confetti({ particleCount: 55, spread: 70, origin: { y: 0.65 } });
+        } catch {}
+        setIsTenSlotsCelebrationOpen(true);
+      }, 450);
     }
 
     setTimeout(() => {
@@ -1834,7 +1923,9 @@ export const LensView: React.FC<LensViewProps> = ({
                 </div>
               </div>
               <p className="absolute bottom-6 left-0 right-0 text-center text-[17px] font-bold text-white drop-shadow-md px-4">
-                {analysisStageText === 'gemini_retry'
+                {reanalysisStatus === 'reanalyzing'
+                  ? '선택한 영역을 다시 살펴보고 있어요'
+                  : analysisStageText === 'gemini_retry'
                   ? '사진을 더 정밀하게 분석하고 있어요'
                   : '생물을 찾고 있어요'}
               </p>
@@ -2042,7 +2133,7 @@ export const LensView: React.FC<LensViewProps> = ({
                 </button>
               )}
               <p className="text-center text-[13px] text-[#8c948a] tabular-nums">
-                {isProUser ? `Pro 도감 ${collectedCount}종` : `무료 도감 ${collectedCount} / 10칸`}
+                {isProUser ? `Pro 도감 ${collectedCount}종` : `무료 도감 ${collectedCount} / ${slotSummary.totalFreeSlots}칸`}
               </p>
             </div>
           </motion.div>
@@ -2392,7 +2483,14 @@ export const LensView: React.FC<LensViewProps> = ({
                   type="button"
                   onClick={async () => {
                     setIsDirectEditSheetOpen(false);
+                    const focusCropNote = `사용자가 이미지 내 (${directEditTarget.x}%, ${directEditTarget.y}%) 영역을 직접 지정하여 확대했습니다.`;
                     const croppedUrl = await cropImageAtFocus(activeShot.imageUrl, directEditTarget, 0.55);
+                    setLastReanalysisArgs({
+                      croppedUrl,
+                      hintName: activeShot.preset.name,
+                      isAlbum: activeShot.isAlbum,
+                      focusCropNote,
+                    });
                     runIdentificationPipeline(
                       croppedUrl,
                       activeShot.preset.name,
@@ -2400,7 +2498,8 @@ export const LensView: React.FC<LensViewProps> = ({
                       undefined,
                       {
                         forceGemini: true,
-                        focusCropNote: `사용자가 이미지 내 (${directEditTarget.x}%, ${directEditTarget.y}%) 영역을 직접 지정하여 확대했습니다.`,
+                        isReanalysis: true,
+                        focusCropNote,
                       }
                     );
                   }}
@@ -2671,8 +2770,7 @@ export const LensView: React.FC<LensViewProps> = ({
                 const fallbackScore = getArtScore(name, activeShot.confidence);
                 const obsScore = latestObs?.photoScore ?? fallbackScore.total;
                 const obsGrade =
-                  latestObs?.photoGrade ||
-                  (obsScore >= 90 ? 'S' : obsScore >= 80 ? 'A' : obsScore >= 68 ? 'B' : 'C');
+                  latestObs?.photoGrade || computePhotoGrade(obsScore);
                 const reviewText = latestObs?.aiOneLineReview || fallbackScore.feedbackTip;
 
                 const displayedExp = xpAnimationState.animateToAfter
@@ -2956,9 +3054,14 @@ export const LensView: React.FC<LensViewProps> = ({
             >
               <div className="w-9 h-1 rounded-full bg-[#d2d7d1] mx-auto" />
               <div>
-                <h3 className="text-lg font-bold text-[#202320]">도감 10칸이 가득 찼어요</h3>
-                <p className="text-xs text-[#626961] mt-1">
-                  {registeredSpecimen.koreanName}을(를) 11번째 칸에 넣으려면 이용권이 필요해요
+                <h3 className="text-lg font-bold text-[#202320] tabular-nums">
+                  도감 {slotSummary.totalFreeSlots}칸이 가득 찼어요
+                </h3>
+                <p className="text-xs text-[#626961] mt-1 tabular-nums">
+                  {registeredSpecimen.koreanName}을(를) {slotSummary.totalFreeSlots + 1}번째 칸에 넣으려면{' '}
+                  {!isUnder14 && slotSummary.canEarnMoreInvites
+                    ? '친구를 초대해 +1칸을 받거나 이용권이 필요해요'
+                    : '이용권이 필요해요'}
                 </p>
               </div>
 
@@ -2988,6 +3091,18 @@ export const LensView: React.FC<LensViewProps> = ({
               </div>
 
               <div className="space-y-2">
+                {!isUnder14 && slotSummary.canEarnMoreInvites && onOpenInviteEvent && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsFlow16LimitModalOpen(false);
+                      onOpenInviteEvent();
+                    }}
+                    className="w-full h-13 bg-[#f4fbdd] hover:bg-[#eaf6c3] border border-[#c4eb43] text-[#202320] font-bold text-sm rounded-2xl cursor-pointer tabular-nums"
+                  >
+                    출시 이벤트 · 친구 초대하고 무료 +1칸 받기 ({slotSummary.remainingInvites}명 남음)
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -3068,6 +3183,133 @@ export const LensView: React.FC<LensViewProps> = ({
                   사진만 찍을게요
                 </button>
               </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+      {/* ========================================================
+          B-10e1 REANALYSIS FAILED SHEET (사진 보관 · 다시 분석하기 / 직접 종 고르기)
+          ======================================================== */}
+      <AnimatePresence>
+        {captureFlow === 'reanalysis_failed' && activeShot && (
+          <div
+            className="fixed inset-0 z-[85] bg-black/50 backdrop-blur-xs flex items-end justify-center select-none"
+            onClick={() => setCaptureFlow(null)}
+          >
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', damping: 32, stiffness: 340 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md bg-white rounded-t-[28px] px-5 pt-3 pb-7 text-[#202320] shadow-2xl space-y-5 text-center"
+            >
+              <div className="w-9 h-1 rounded-full bg-[#d2d7d1] mx-auto" />
+              <div className="w-28 h-28 mx-auto rounded-2xl overflow-hidden bg-[#f4f5f4] border border-[#e6e9e5]">
+                <img
+                  src={activeShot.imageUrl}
+                  alt="보관된 촬영 사진"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <h3 className="text-[20px] font-bold text-[#202320]">다시 분석하지 못했어요</h3>
+                <p className="text-[13px] text-[#626961] leading-relaxed">
+                  촬영한 사진은 그대로 안전하게 보관되어 있어요.
+                  <br />
+                  다시 분석하거나 도감에서 직접 종을 골라 보세요.
+                </p>
+              </div>
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const args = lastReanalysisArgs;
+                    runIdentificationPipeline(
+                      args?.croppedUrl || activeShot.imageUrl,
+                      args?.hintName || activeShot.preset.name,
+                      args?.isAlbum ?? activeShot.isAlbum,
+                      undefined,
+                      {
+                        forceGemini: true,
+                        isReanalysis: true,
+                        focusCropNote: args?.focusCropNote,
+                      }
+                    );
+                  }}
+                  className="w-full h-14 rounded-2xl bg-black hover:bg-[#202320] text-white font-bold text-[15px] cursor-pointer"
+                >
+                  다시 분석하기
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsManualSpeciesPickerOpen(true)}
+                  className="w-full h-13 rounded-2xl bg-[#f4f5f4] hover:bg-[#eaede9] text-[#202320] font-bold text-[14px] cursor-pointer"
+                >
+                  직접 종 고르기
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReanalysisStatus('idle');
+                    setCaptureFlow(null);
+                  }}
+                  className="w-full py-2 text-[12px] font-semibold text-[#8c948a] cursor-pointer"
+                >
+                  닫기
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* ========================================================
+          P15 10-SLOT COMPLETION CELEBRATION MODAL (구독 유도 없음 · 확인 1버튼)
+          ======================================================== */}
+      <AnimatePresence>
+        {isTenSlotsCelebrationOpen && (
+          <div
+            className="fixed inset-0 z-[95] bg-black/55 backdrop-blur-xs flex items-center justify-center p-5 select-none"
+            onClick={() => setIsTenSlotsCelebrationOpen(false)}
+          >
+            <motion.div
+              initial={{ scale: 0.92, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.92, opacity: 0 }}
+              transition={{ type: 'spring', damping: 24, stiffness: 320 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm bg-white rounded-[28px] p-6 text-center text-[#202320] shadow-2xl space-y-5"
+            >
+              <div className="grid grid-cols-5 gap-2 p-3 rounded-2xl bg-[#f4fbdd] border border-[#c4eb43]">
+                {Array.from({ length: 10 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="aspect-square rounded-xl bg-white border border-[#c4eb43] flex items-center justify-center text-sm font-extrabold text-[#6d8911] shadow-2xs"
+                  >
+                    <Check className="w-4 h-4 stroke-[2.75]" />
+                  </div>
+                ))}
+              </div>
+
+              <div className="space-y-1.5">
+                <h3 className="text-[21px] font-bold text-[#202320] tracking-tight tabular-nums">
+                  도감 {slotSummary.totalFreeSlots}칸을 모두 채웠어요!
+                </h3>
+                <p className="text-[13px] text-[#626961] leading-relaxed tabular-nums">
+                  무료 도감 {slotSummary.totalFreeSlots}칸을 완성한 멋진 탐험가예요.
+                  <br />
+                  지금까지 모은 기록은 도감에서 언제든 다시 볼 수 있어요.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsTenSlotsCelebrationOpen(false)}
+                className="w-full h-13 rounded-2xl bg-black hover:bg-[#202320] text-white font-bold text-[15px] cursor-pointer"
+              >
+                확인
+              </button>
             </motion.div>
           </div>
         )}

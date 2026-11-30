@@ -9,7 +9,6 @@ import {
   ChevronRight,
   HelpCircle,
   Camera,
-  BookOpen,
   Flame,
   MapPin,
   Volume2,
@@ -32,6 +31,7 @@ import {
   Search,
   Lock,
   Settings,
+  Gift,
 } from 'lucide-react';
 import { Specimen, UserStats, SpecimenCategory, NaturalistPersona, UserAccount } from '../types';
 import { SPECIES_ECOLOGY_ENCYCLOPEDIA, NATURALIST_PERSONAS, HOTSPOT_DATA } from '../data/hotspots';
@@ -43,6 +43,8 @@ import {
   resolveSpecimenOrder,
 } from './GestureArchiveCollection';
 import { formatSpeciesDisplayName, getSpeciesEnglishName, getSpeciesPrimaryName } from '../utils/speciesNameHelper';
+import { getFreeSlotSummary } from '../utils/referralEvent';
+import { getUnder14DesignFlags } from '../utils/levelPolicy';
 
 const personaToCategory: Record<string, string> = {
   botanist: 'plants',
@@ -60,7 +62,54 @@ const personaToCategory: Record<string, string> = {
   fishes: 'fishes',
   mycologist: 'fungi',
   fungi: 'fungi',
+  invertebrates: 'invertebrates',
 };
+
+function matchesArchiveCategory(
+  category: string | undefined,
+  targetCat: SpecimenCategory | 'invertebrates' | 'herptiles',
+): boolean {
+  if (targetCat === 'all') return true;
+  if (targetCat === 'invertebrates') {
+    return category === 'arachnids' || category === 'mollusks' || category === 'crustaceans';
+  }
+  if (targetCat === 'herptiles') {
+    return category === 'amphibians' || category === 'reptiles';
+  }
+  return category === targetCat;
+}
+
+function parseObsDateTime(dateStr?: string, timeStr?: string): number {
+  if (!dateStr) return 0;
+  const dateMatch = dateStr.replace(/-/g, '.').match(/(\d{4})\.(\d{1,2})\.(\d{1,2})/);
+  if (!dateMatch) {
+    const fallback = Date.parse(dateStr);
+    return Number.isFinite(fallback) ? fallback : 0;
+  }
+  const year = parseInt(dateMatch[1], 10);
+  const month = parseInt(dateMatch[2], 10) - 1;
+  const day = parseInt(dateMatch[3], 10);
+  let hour = 0;
+  let minute = 0;
+  if (timeStr) {
+    const isPm = timeStr.includes('오후');
+    const isAm = timeStr.includes('오전');
+    const timeMatch = timeStr.match(/(\d{1,2}):(\d{1,2})/);
+    if (timeMatch) {
+      hour = parseInt(timeMatch[1], 10);
+      minute = parseInt(timeMatch[2], 10);
+      if (isPm && hour < 12) hour += 12;
+      if (isAm && hour === 12) hour = 0;
+    }
+  }
+  return new Date(year, month, day, hour, minute).getTime();
+}
+
+function getSpecimenLatestTimestamp(sp: Specimen): number {
+  const obsList = sp.observations || [];
+  if (obsList.length === 0) return 0;
+  return obsList.reduce((max, obs) => Math.max(max, parseObsDateTime(obs.date, obs.time)), 0);
+}
 
 interface ArchiveViewProps {
   specimens: Specimen[];
@@ -78,6 +127,7 @@ interface ArchiveViewProps {
   onUpdatePersona?: (persona: NaturalistPersona) => void;
   onOpenQuestModal: () => void;
   onOpenSubscriptionModal?: () => void;
+  onOpenInviteEvent?: () => void;
   userAccount?: UserAccount;
   onOpenLoginModal?: () => void;
   onDetailCategoryChange?: (isOpen: boolean) => void;
@@ -99,6 +149,7 @@ export function ArchiveView({
   onUpdatePersona,
   onOpenQuestModal,
   onOpenSubscriptionModal,
+  onOpenInviteEvent,
   userAccount,
   onOpenLoginModal,
   onDetailCategoryChange,
@@ -106,20 +157,30 @@ export function ArchiveView({
   const [activeSubTab, setActiveSubTab] = useState<'collection' | 'report'>('collection');
   const [selectedCategory, setSelectedCategory] = useState<SpecimenCategory>(() => {
     const currentPersonaId = userStats?.persona || 'general';
-    const primary = personaToCategory[currentPersonaId];
-    return (primary as SpecimenCategory) || 'all';
+    const primary = personaToCategory[currentPersonaId] as SpecimenCategory | undefined;
+    if (!primary) return 'all';
+    const collected = (specimens || []).filter((s) => s.isCollected && !s.isPending);
+    if (collected.length > 0 && !collected.some((s) => matchesArchiveCategory(s.category, primary))) {
+      return 'all';
+    }
+    return primary;
   });
 
   useEffect(() => {
     const currentPersonaId = userStats?.persona || 'general';
-    const primary = personaToCategory[currentPersonaId];
-    if (primary) {
-      setSelectedCategory(primary as SpecimenCategory);
-    } else {
+    const primary = personaToCategory[currentPersonaId] as SpecimenCategory | undefined;
+    if (!primary) {
       setSelectedCategory('all');
+      return;
+    }
+    const collected = (specimens || []).filter((s) => s.isCollected && !s.isPending);
+    if (collected.length > 0 && !collected.some((s) => matchesArchiveCategory(s.category, primary))) {
+      setSelectedCategory('all');
+    } else {
+      setSelectedCategory(primary);
     }
   }, [userStats?.persona]);
-  const [sortMode, setSortMode] = useState<'dex_number' | 'latest' | 'oldest' | 'korean_alpha' | 'distance' | 'taxonomy'>('dex_number');
+  const [sortMode, setSortMode] = useState<'dex_number' | 'latest' | 'most_observed' | 'korean_alpha'>('dex_number');
   const [isSortMenuOpen, setIsSortMenuOpen] = useState(false);
   const [displayMode, setDisplayMode] = useState<'gallery' | 'sticker'>('gallery');
   const [detailCategory, setDetailCategory] = useState<SpecimenCategory | null>(null);
@@ -207,9 +268,28 @@ export function ArchiveView({
     }
   }
 
+  const safeSpecimens = specimens || [];
+  const safePendingSpecimens = pendingSpecimens || [];
+  const userCollectedList = safeSpecimens.filter((s) => s.isCollected && !s.isPending);
+  const slotSummary = getFreeSlotSummary(userStats, userCollectedList.length);
+  const { under14: isUnder14 } = getUnder14DesignFlags(userAccount);
+
+  const capturedCategories = orderedCats.filter((cat) =>
+    userCollectedList.some((sp) => matchesArchiveCategory(sp.category, cat.id as SpecimenCategory))
+  );
+
+  useEffect(() => {
+    if (
+      selectedCategory !== 'all' &&
+      !capturedCategories.some((cat) => cat.id === selectedCategory)
+    ) {
+      setSelectedCategory('all');
+    }
+  }, [selectedCategory, capturedCategories]);
+
   const availableCategories = [
     { id: 'all', label: '전체', icon: Compass },
-    ...orderedCats,
+    ...capturedCategories,
   ];
 
   const tabsRef = useRef<HTMLDivElement>(null);
@@ -349,16 +429,23 @@ export function ArchiveView({
     };
   }, []);
 
-  const safeSpecimens = specimens || [];
-  const safePendingSpecimens = pendingSpecimens || [];
-  // 글로벌 생물다양성 표준 색인 벤치마크 (500종 기준)
-  const totalPossibleSpecies = 500;
-  const userCollectedList = safeSpecimens.filter((s) => s.isCollected && !s.isPending);
-  const collectionPercentage = totalPossibleSpecies > 0
-    ? Math.round((userCollectedList.length / totalPossibleSpecies) * 100)
-    : 0;
-
   const activeCategoryScope = detailCategory ?? selectedCategory;
+
+  const matchesSearchTerm = (sp: Specimen, rawQuery: string): boolean => {
+    const q = rawQuery.toLowerCase().trim();
+    if (!q) return true;
+    const eng = getSpeciesEnglishName(sp).toLowerCase();
+    const localized = getSpeciesPrimaryName(sp, userStats?.language).toLowerCase();
+    return (
+      (sp.koreanName || '').toLowerCase().includes(q) ||
+      localized.includes(q) ||
+      eng.includes(q) ||
+      (sp.scientificName || '').toLowerCase().includes(q) ||
+      (sp.family || '').toLowerCase().includes(q) ||
+      (sp.habitatType || '').toLowerCase().includes(q) ||
+      Boolean(sp.traitChips && sp.traitChips.some((t) => (t || '').toLowerCase().includes(q)))
+    );
+  };
 
   const filteredCollectedList = safeSpecimens.filter((sp) => {
     if (!sp.isCollected || sp.isPending) return false;
@@ -367,32 +454,17 @@ export function ArchiveView({
       return false;
     }
 
-    if (activeCategoryScope !== 'all') {
-      if (activeCategoryScope === 'invertebrates') {
-        if (sp.category !== 'arachnids' && sp.category !== 'mollusks' && sp.category !== 'crustaceans') return false;
-      } else if (activeCategoryScope === 'herptiles') {
-        if (sp.category !== 'amphibians' && sp.category !== 'reptiles') return false;
-      } else if (sp.category !== activeCategoryScope) {
-        return false;
-      }
+    if (!matchesArchiveCategory(sp.category, activeCategoryScope)) {
+      return false;
     }
 
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
-      const eng = getSpeciesEnglishName(sp).toLowerCase();
-      const localized = getSpeciesPrimaryName(sp, userStats?.language).toLowerCase();
-      return (
-        (sp.koreanName || '').toLowerCase().includes(q) ||
-        localized.includes(q) ||
-        eng.includes(q) ||
-        (sp.scientificName || '').toLowerCase().includes(q) ||
-        ((sp.family || '').toLowerCase().includes(q)) ||
-        (sp.traitChips && sp.traitChips.some((t) => (t || '').toLowerCase().includes(q)))
-      );
-    }
-
-    return true;
+    return matchesSearchTerm(sp, searchQuery);
   });
+
+  const allCategorySearchMatchCount =
+    searchQuery.trim() && activeCategoryScope !== 'all'
+      ? userCollectedList.filter((sp) => matchesSearchTerm(sp, searchQuery)).length
+      : 0;
 
   const detailOrderTabs = detailCategory
     ? Array.from(
@@ -411,47 +483,25 @@ export function ArchiveView({
       const numA = parseInt((a.number || '').replace(/\D/g, ''), 10) || 0;
       const numB = parseInt((b.number || '').replace(/\D/g, ''), 10) || 0;
       if (numA !== numB) return numA - numB;
-      return (a.number || '').localeCompare(b.number || '');
+      return a.koreanName.localeCompare(b.koreanName, 'ko-KR');
     });
   } else if (sortMode === 'latest') {
     sortedList.sort((a, b) => {
+      const timeDiff = getSpecimenLatestTimestamp(b) - getSpecimenLatestTimestamp(a);
+      if (timeDiff !== 0) return timeDiff;
+      const numA = parseInt((a.number || '').replace(/\D/g, ''), 10) || 0;
+      const numB = parseInt((b.number || '').replace(/\D/g, ''), 10) || 0;
+      return numB - numA;
+    });
+  } else if (sortMode === 'most_observed') {
+    sortedList.sort((a, b) => {
       const countDiff = (b.observations?.length || 1) - (a.observations?.length || 1);
       if (countDiff !== 0) return countDiff;
-      const dateA = a.observations?.[0]?.date ? new Date(`${a.observations[0].date} ${a.observations[0].time || '00:00'}`).getTime() : 0;
-      const dateB = b.observations?.[0]?.date ? new Date(`${b.observations[0].date} ${b.observations[0].time || '00:00'}`).getTime() : 0;
-      return dateB - dateA;
+      return getSpecimenLatestTimestamp(b) - getSpecimenLatestTimestamp(a);
     });
   } else if (sortMode === 'korean_alpha') {
     sortedList.sort((a, b) => a.koreanName.localeCompare(b.koreanName, 'ko-KR'));
-  } else if (sortMode === 'distance') {
-    sortedList.sort((a, b) => {
-      const distA = a.locationCoord?.x || 0;
-      const distB = b.locationCoord?.x || 0;
-      return distA - distB;
-    });
-  } else if (sortMode === 'taxonomy') {
-    sortedList.sort((a, b) => (a.family || '').localeCompare(b.family || ''));
   }
-
-  const groupedByFamily = sortedList.reduce<Record<string, Specimen[]>>((acc, sp) => {
-    const family = sp.family || '미분류';
-    if (!acc[family]) acc[family] = [];
-    acc[family].push(sp);
-    return acc;
-  }, {});
-
-  Object.keys(groupedByFamily).forEach((family) => {
-    groupedByFamily[family].sort((a, b) => {
-      if (sortMode === 'dex_number') {
-        const numA = parseInt((a.number || '').replace(/\D/g, ''), 10) || 0;
-        const numB = parseInt((b.number || '').replace(/\D/g, ''), 10) || 0;
-        if (numA !== numB) return numA - numB;
-      }
-      return a.koreanName.localeCompare(b.koreanName, 'ko-KR');
-    });
-  });
-
-  const sortedFamilyEntries = Object.entries(groupedByFamily).sort(([a], [b]) => a.localeCompare(b, 'ko-KR'));
 
   const filteredHotspots = HOTSPOT_DATA.filter((spot) => {
     const recommended = personaRecommendedCats;
@@ -479,7 +529,8 @@ export function ArchiveView({
   });
 
   const selectedForShareSpecimens = safeSpecimens.filter((s) => (selectedIds || []).includes(s.id));
-  const showCategoryTabs = activeSubTab === 'collection' && !filterTaxonomy;
+  const showCategoryTabs =
+    activeSubTab === 'collection' && !filterTaxonomy && capturedCategories.length > 0;
 
   return (
     <div className="bg-[#fbfbfb] pb-24" id="archive-view-container">
@@ -603,10 +654,9 @@ export function ArchiveView({
                 >
                   <span>
                     {sortMode === 'dex_number' && '번호순'}
-                    {sortMode === 'latest' && '포착횟수'}
+                    {sortMode === 'latest' && '최근 관찰순'}
+                    {sortMode === 'most_observed' && '포착 많은 순'}
                     {sortMode === 'korean_alpha' && '가나다순'}
-                    {sortMode === 'distance' && '거리순'}
-                    {sortMode === 'taxonomy' && '분류별'}
                   </span>
                   <ChevronDown
                     className={`w-3.5 h-3.5 text-[#626961] transition-transform ${
@@ -624,10 +674,9 @@ export function ArchiveView({
                       </div>
                       {[
                         { id: 'dex_number', label: '번호순', desc: '고유 도감 번호순' },
-                        { id: 'latest', label: '포착횟수', desc: '가장 많이 포착한 순서' },
+                        { id: 'latest', label: '최근 관찰순', desc: '가장 최근에 기록한 순서' },
+                        { id: 'most_observed', label: '포착 많은 순', desc: '누적 관찰 횟수순' },
                         { id: 'korean_alpha', label: '가나다순', desc: '국문명 오름차순' },
-                        { id: 'taxonomy', label: '분류별', desc: '계통(과/문)별 정렬' },
-                        { id: 'distance', label: '거리순', desc: '내 관찰 위치 기준' },
                       ].map((item) => {
                         const isSelected = sortMode === item.id;
                         return (
@@ -731,57 +780,114 @@ export function ArchiveView({
           <div className="px-4 pt-3.5">
         {activeSubTab === 'collection' ? (
           <div className="space-y-4">
-            {/* FLOW P-3 STEP 1 / STEP 3 Banners */}
-            {!userStats.isProUser && userCollectedList.length > 10 ? (
+            {/* Free Tier Slot Progress & Launch Referral Banner (Always visible for free users from 0 upward) */}
+            {!userStats.isProUser && slotSummary.isOverLimit ? (
               <div className="bg-[#fff4ef] rounded-[20px] p-4 border border-[#ff5100]/25 space-y-1.5">
-                <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#ff5100] shrink-0" />
-                  <h4 className="text-[13px] font-bold text-[#202320]">
-                    구독이 끝났어요 · 모은 {userCollectedList.length}종은 평생 그대로
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-[13px] font-bold text-[#202320] tabular-nums">
+                    구독 종료 · 모은 {slotSummary.usedSlots}종은 평생 그대로
                   </h4>
-                </div>
-                <p className="text-xs text-[#626961] leading-relaxed">
-                  새 생물 등록은 무료 기준(10칸)이라 지금은 잠겨 있어요. 이미 모은 생물 다시 찍기는 계속 가능해요.
-                </p>
-              </div>
-            ) : !userStats.isProUser && userCollectedList.length >= 7 && userCollectedList.length <= 10 ? (
-              <div className="bg-white rounded-[20px] p-4 border border-[#e6e9e5] space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[13px] font-bold text-[#202320]">무료 도감</span>
-                    <span className="text-[13px] font-bold text-[#6d8911] tabular-nums">
-                      {userCollectedList.length} / 10칸
-                    </span>
-                  </div>
                   {onOpenSubscriptionModal && (
                     <button
                       type="button"
-                      id="btn-archive-banner-upgrade"
                       onClick={onOpenSubscriptionModal}
-                      className="px-3 py-1 bg-[#c4eb43] hover:bg-[#b5df32] text-[#202320] font-bold text-[11px] rounded-full transition-colors cursor-pointer"
+                      className="px-3 py-1 bg-[#c4eb43] hover:bg-[#b5df32] text-[#202320] font-bold text-[11px] rounded-full transition-colors cursor-pointer shrink-0"
                     >
                       이용권
                     </button>
                   )}
                 </div>
+                <p className="text-xs text-[#626961] leading-relaxed tabular-nums">
+                  새 생물 등록은 무료 기준({slotSummary.totalFreeSlots}칸)이라 지금은 잠겨 있어요. 이미 모은 생물 다시 찍기는 계속 가능해요.
+                </p>
+              </div>
+            ) : !userStats.isProUser ? (
+              <div className="bg-white rounded-[20px] p-4 border border-[#e6e9e5] space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-[13px] font-bold text-[#202320] shrink-0">무료 도감</span>
+                    <span className="text-[13px] font-bold text-[#6d8911] tabular-nums">
+                      {slotSummary.usedSlots} / {slotSummary.totalFreeSlots}칸
+                    </span>
+                    {slotSummary.totalBonusSlots > 0 && (
+                      <span className="text-[11px] text-[#8c948a] tabular-nums truncate">
+                        · +{slotSummary.totalBonusSlots}칸 이벤트
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!isUnder14 && slotSummary.canEarnMoreInvites && onOpenInviteEvent && (
+                      <button
+                        type="button"
+                        onClick={onOpenInviteEvent}
+                        className="px-2.5 py-1 bg-[#f4fbdd] hover:bg-[#eaf6c3] border border-[#c4eb43] text-[#202320] font-bold text-[11px] rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        친구 초대 +1칸
+                      </button>
+                    )}
+                    {onOpenSubscriptionModal && (
+                      <button
+                        type="button"
+                        id="btn-archive-banner-upgrade"
+                        onClick={onOpenSubscriptionModal}
+                        className="px-3 py-1 bg-[#c4eb43] hover:bg-[#b5df32] text-[#202320] font-bold text-[11px] rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        이용권
+                      </button>
+                    )}
+                  </div>
+                </div>
 
-                <div className="grid grid-cols-10 gap-1">
-                  {Array.from({ length: 10 }).map((_, i) => (
+                <div
+                  className="grid gap-1"
+                  style={{
+                    gridTemplateColumns: `repeat(${slotSummary.totalFreeSlots}, minmax(0, 1fr))`,
+                  }}
+                >
+                  {Array.from({ length: slotSummary.totalFreeSlots }).map((_, i) => (
                     <div
                       key={i}
                       className={`h-2 rounded-full transition-all ${
-                        i < userCollectedList.length ? 'bg-[#c4eb43]' : 'bg-[#f4f5f4]'
+                        i < slotSummary.usedSlots ? 'bg-[#c4eb43]' : 'bg-[#f4f5f4]'
                       }`}
                     />
                   ))}
                 </div>
 
-                <div className="flex items-center justify-between text-[11px] text-[#8c948a] font-medium">
-                  <span>{Math.max(0, 10 - userCollectedList.length)}칸 남음</span>
-                  {userCollectedList.length >= 10 && (
-                    <span className="text-[#ff5100] font-bold">칸이 가득 찼어요</span>
+                <div className="flex items-center justify-between text-[11px] text-[#8c948a] font-medium tabular-nums">
+                  <span>
+                    {slotSummary.isFull
+                      ? '모든 무료 칸을 채웠어요'
+                      : `${slotSummary.remainingSlots}칸 남음`}
+                    {slotSummary.inviteeBonusPending
+                      ? ' · 첫 기록 완료 시 +1칸 추가'
+                      : ''}
+                  </span>
+                  {slotSummary.isFull && (
+                    <span className="text-[#ff5100] font-bold">새 종 등록 잠김</span>
                   )}
                 </div>
+
+                {!isUnder14 &&
+                  slotSummary.canEarnMoreInvites &&
+                  onOpenInviteEvent &&
+                  slotSummary.usedSlots >= Math.max(8, slotSummary.totalFreeSlots - 2) && (
+                    <button
+                      type="button"
+                      onClick={onOpenInviteEvent}
+                      className="w-full pt-2.5 border-t border-[#f4f5f4] flex items-center justify-between gap-2 text-left cursor-pointer group"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Gift className="w-3.5 h-3.5 text-[#6d8911] shrink-0" />
+                        <span className="text-[12px] font-semibold text-[#202320] truncate">
+                          출시 이벤트 · 친구가 가입 후 첫 기록하면 나도 친구도 +1칸
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-bold text-[#6d8911] shrink-0 group-hover:underline tabular-nums">
+                        {slotSummary.completedInvitesCount}/{slotSummary.maxInvites}명 · 받기
+                      </span>
+                    </button>
+                  )}
               </div>
             ) : null}
 
@@ -883,10 +989,9 @@ export function ArchiveView({
                   >
                     <span>
                       {sortMode === 'dex_number' && '번호순'}
-                      {sortMode === 'latest' && '포착횟수'}
+                      {sortMode === 'latest' && '최근 관찰순'}
+                      {sortMode === 'most_observed' && '포착 많은 순'}
                       {sortMode === 'korean_alpha' && '가나다순'}
-                      {sortMode === 'distance' && '거리순'}
-                      {sortMode === 'taxonomy' && '분류별'}
                     </span>
                     <ChevronDown
                       className={`w-3.5 h-3.5 text-[#626961] transition-transform ${
@@ -904,10 +1009,9 @@ export function ArchiveView({
                         </div>
                         {[
                           { id: 'dex_number', label: '번호순', desc: '고유 도감 번호순' },
-                          { id: 'latest', label: '포착횟수 · 최신', desc: '최근 관찰 순서' },
+                          { id: 'latest', label: '최근 관찰순', desc: '가장 최근에 기록한 순서' },
+                          { id: 'most_observed', label: '포착 많은 순', desc: '누적 관찰 횟수순' },
                           { id: 'korean_alpha', label: '가나다순', desc: '국문명 오름차순' },
-                          { id: 'taxonomy', label: '분류별', desc: '계통(과/문)별 정렬' },
-                          { id: 'distance', label: '거리순', desc: '내 관찰 위치 기준' },
                         ].map((item) => {
                           const isSelected = sortMode === item.id;
                           return (
@@ -1045,7 +1149,7 @@ export function ArchiveView({
               </div>
             )}
 
-            {/* Specimen Grid / Gesture Collection (Always category-level grouping in main view; tapping 자세히 opens detail view) */}
+            {/* Specimen Grid / Gesture Collection (Always category-level grouping in dex_number mode; flat global sort for latest/most_observed/korean_alpha on All) */}
             {sortedList && sortedList.length > 0 ? (
               <GestureArchiveCollection
                 specimens={sortedList}
@@ -1057,6 +1161,7 @@ export function ArchiveView({
                 onViewModeChange={setDisplayMode}
                 onSelectCategory={setSelectedCategory}
                 groupingMode="category"
+                flatSort={selectedCategory === 'all' && sortMode !== 'dex_number'}
                 onOpenCategoryDetail={(cat) => {
                   setDetailOrderTab('all');
                   setDetailCategory(cat);
@@ -1068,39 +1173,59 @@ export function ArchiveView({
                   <Search className="w-5 h-5" />
                 </div>
                 <h4 className="text-[15px] font-bold text-[#202320] mb-1">
-                  {searchQuery ? `'${searchQuery}' 검색 결과` : '새로운 생태 기록 탐사'}
+                  {searchQuery.trim()
+                    ? `'${searchQuery.trim()}' 검색 결과가 없어요`
+                    : '이 분류에 아직 등록된 생물이 없어요'}
                 </h4>
-                <p className="text-xs text-[#626961] mb-4 max-w-xs mx-auto">
-                  {searchQuery
-                    ? '일치하는 표본이 없어요. 아래 추천 생물이나 전체 도감에서 찾아보세요.'
+                <p className="text-xs text-[#626961] mb-4 max-w-xs mx-auto leading-relaxed">
+                  {allCategorySearchMatchCount > 0
+                    ? `다른 분류의 내 도감에서 일치하는 기록 ${allCategorySearchMatchCount}건을 찾았어요.`
+                    : searchQuery.trim()
+                    ? '도감에 수집된 생물 이름이나 학명, 서식지로 다시 찾아보세요.'
                     : '다양한 생물을 탐사하고 렌즈로 포착해 도감을 채워 보세요.'}
                 </p>
 
-                <div className="flex flex-wrap items-center justify-center gap-1.5 mb-5 max-w-md mx-auto">
-                  {['느타리버섯', '무당거미', '명주달팽이', '참가재', '왕벚나무', '소나무', '무당벌레'].map((sample) => (
-                    <button
-                      key={sample}
-                      type="button"
-                      onClick={() => {
-                        setSelectedCategory('all');
-                        const matched = safeSpecimens.find((s) => s.koreanName.includes(sample));
-                        if (matched) onSelectSpecimen(matched);
-                      }}
-                      className="text-xs font-semibold px-3 py-1 rounded-full bg-[#f4f5f4] hover:bg-[#e6e9e5] text-[#202320] transition-colors cursor-pointer"
-                    >
-                      {sample}
-                    </button>
-                  ))}
-                </div>
+                {userCollectedList.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 mb-5 max-w-md mx-auto">
+                    {userCollectedList.slice(0, 6).map((sp) => (
+                      <button
+                        key={sp.id}
+                        type="button"
+                        onClick={() => onSelectSpecimen(sp)}
+                        className="text-xs font-semibold px-3 py-1 rounded-full bg-[#f4f5f4] hover:bg-[#e6e9e5] text-[#202320] transition-colors cursor-pointer"
+                      >
+                        {sp.koreanName}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
-                <div className="flex items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCategory('all')}
-                    className="h-11 px-4 rounded-xl text-xs font-bold bg-black text-white hover:bg-[#202320] transition-colors cursor-pointer"
-                  >
-                    전체 도감 보기
-                  </button>
+                <div className="flex items-center justify-center gap-2 flex-wrap">
+                  {allCategorySearchMatchCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCategory('all')}
+                      className="h-11 px-4 rounded-xl text-xs font-bold bg-black text-white hover:bg-[#202320] transition-colors cursor-pointer"
+                    >
+                      전체 도감에서 {allCategorySearchMatchCount}건 보기
+                    </button>
+                  ) : searchQuery.trim() && onSearchChange ? (
+                    <button
+                      type="button"
+                      onClick={() => onSearchChange('')}
+                      className="h-11 px-4 rounded-xl text-xs font-bold bg-black text-white hover:bg-[#202320] transition-colors cursor-pointer"
+                    >
+                      검색어 지우기
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCategory('all')}
+                      className="h-11 px-4 rounded-xl text-xs font-bold bg-black text-white hover:bg-[#202320] transition-colors cursor-pointer"
+                    >
+                      전체 도감 보기
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={onOpenLens}
@@ -1112,58 +1237,6 @@ export function ArchiveView({
                 </div>
               </div>
             )}
-
-            {/* Naturalist Status Summary Journal */}
-            <div className="mt-6 bg-white border border-[#e6e9e5] rounded-[20px] p-4 mb-4">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-1.5">
-                  <BookOpen className="w-4 h-4 text-[#202320]" />
-                  <h3 className="text-sm font-bold text-[#202320]">생태 관찰 요약</h3>
-                </div>
-                <span className="text-xs font-semibold text-[#626961] tabular-nums">
-                  {collectionPercentage}% ({userCollectedList.length}/{totalPossibleSpecies}종)
-                </span>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2 mb-3">
-                <div className="bg-[#f4f5f4] p-2.5 rounded-xl text-center">
-                  <span className="block text-[11px] text-[#626961] font-medium">총 포착</span>
-                  <div className="flex items-baseline justify-center gap-0.5 mt-0.5">
-                    <span className="text-base font-bold text-[#202320] tabular-nums leading-none">
-                      {userCollectedList.length}
-                    </span>
-                    <span className="text-[11px] text-[#626961]">종</span>
-                  </div>
-                </div>
-
-                <div className="bg-[#f4f5f4] p-2.5 rounded-xl text-center">
-                  <span className="block text-[11px] text-[#626961] font-medium">방문 서식지</span>
-                  <div className="flex items-baseline justify-center gap-0.5 mt-0.5">
-                    <span className="text-base font-bold text-[#202320] tabular-nums leading-none">
-                      {userStats.exploredHabitats?.length || 0}
-                    </span>
-                    <span className="text-[11px] text-[#626961]">곳</span>
-                  </div>
-                </div>
-
-                <div className="bg-[#f4f5f4] p-2.5 rounded-xl text-center">
-                  <span className="block text-[11px] text-[#626961] font-medium">연속 관찰</span>
-                  <div className="flex items-baseline justify-center gap-0.5 mt-0.5">
-                    <span className="text-base font-bold text-[#202320] tabular-nums leading-none">
-                      {userStats.streakDays}
-                    </span>
-                    <span className="text-[11px] text-[#626961]">일</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="w-full bg-[#f4f5f4] h-2 rounded-full overflow-hidden">
-                <div
-                  className="bg-[#c4eb43] h-full rounded-full transition-all duration-500"
-                  style={{ width: `${collectionPercentage}%` }}
-                />
-              </div>
-            </div>
           </div>
         ) : (
           /* ================= [TAB 2] REPORT VIEW ================= */
@@ -1171,6 +1244,9 @@ export function ArchiveView({
             specimens={specimens}
             userStats={userStats}
             userAccount={userAccount}
+            searchQuery={searchQuery}
+            onClearSearch={() => onSearchChange?.('')}
+            onSwitchToCollection={() => setActiveSubTab('collection')}
             onUpdatePersona={onUpdatePersona || (() => {})}
             onSelectSpecimen={onSelectSpecimen}
             onOpenLens={onOpenLens}
@@ -1402,30 +1478,47 @@ export function ArchiveView({
         initialMode={exportCardInitialMode}
       />
 
-      {/* FLOW P-3 STEP 3: Fixed lock bar when 10-slot limit is reached in free mode */}
-      {!userStats.isProUser && userCollectedList.length >= 10 && (
-        <div className="fixed bottom-20 left-4 right-4 z-40 max-w-md mx-auto bg-black text-white rounded-[20px] p-3.5 shadow-lg flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
+      {/* FLOW P-3 STEP 3: Fixed lock bar when free slot limit is reached */}
+      {!userStats.isProUser && slotSummary.isFull && (
+        <div className="fixed bottom-20 left-4 right-4 z-40 max-w-md mx-auto bg-black text-white rounded-[20px] p-3.5 shadow-lg flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center text-[#c4eb43] shrink-0">
               <Lock className="w-4 h-4" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="text-[13px] font-bold text-white flex items-center gap-1.5">
-                <span>새 생물 등록 잠김</span>
-                <span className="text-[11px] text-[#a5aca4] tabular-nums">· {userCollectedList.length} / 10칸</span>
+                <span className="truncate">새 생물 등록 잠김</span>
+                <span className="text-[11px] text-[#a5aca4] tabular-nums shrink-0">
+                  · {slotSummary.usedSlots} / {slotSummary.totalFreeSlots}칸
+                </span>
               </div>
-              <p className="text-[11px] text-[#a5aca4]">다시 구독하면 바로 풀려요</p>
+              <p className="text-[11px] text-[#a5aca4] truncate">
+                {!isUnder14 && slotSummary.canEarnMoreInvites
+                  ? '친구 초대로 +1칸 받거나 이용권으로 풀려요'
+                  : '이용권을 시작하면 제한 없이 풀려요'}
+              </p>
             </div>
           </div>
-          {onOpenSubscriptionModal && (
-            <button
-              type="button"
-              onClick={onOpenSubscriptionModal}
-              className="px-3.5 py-2 bg-[#c4eb43] hover:bg-[#b5df32] text-[#202320] font-bold text-xs rounded-xl transition-colors cursor-pointer shrink-0"
-            >
-              다시 구독
-            </button>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {!isUnder14 && slotSummary.canEarnMoreInvites && onOpenInviteEvent && (
+              <button
+                type="button"
+                onClick={onOpenInviteEvent}
+                className="px-3 py-2 bg-white/15 hover:bg-white/25 text-white font-bold text-xs rounded-xl transition-colors cursor-pointer shrink-0"
+              >
+                +1칸 초대
+              </button>
+            )}
+            {onOpenSubscriptionModal && (
+              <button
+                type="button"
+                onClick={onOpenSubscriptionModal}
+                className="px-3 py-2 bg-[#c4eb43] hover:bg-[#b5df32] text-[#202320] font-bold text-xs rounded-xl transition-colors cursor-pointer shrink-0"
+              >
+                이용권
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>

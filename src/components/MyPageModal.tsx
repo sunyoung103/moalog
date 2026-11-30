@@ -16,6 +16,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { SUPPORTED_LANGUAGES } from '../utils/speciesNameHelper';
 import { getTitleAdjectiveForLevel, getUnder14DesignFlags } from '../utils/levelPolicy';
+import { getFreeSlotSummary } from '../utils/referralEvent';
 import { getExplorerTitleInfo } from '../utils/explorerTitles';
 import { PersonaBadgeIcon } from './PersonaBadgeIcon';
 import { DataSourcesModal } from './DataSourcesModal';
@@ -45,6 +46,7 @@ interface MyPageModalProps {
   onUpdateAccount?: (updated: Partial<UserAccount>) => void;
   onOpenLoginModal: () => void;
   onOpenSubscriptionModal: () => void;
+  onOpenInviteEvent?: () => void;
   onOpenMapSettings?: () => void;
   onLogout?: () => void;
   onDeleteAccount?: () => void;
@@ -64,6 +66,7 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
   onUpdateAccount,
   onOpenLoginModal,
   onOpenSubscriptionModal,
+  onOpenInviteEvent,
   onOpenMapSettings,
   onLogout,
   onDeleteAccount,
@@ -97,6 +100,7 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
     titleInfo.currentLevel < 5 ? 5 : titleInfo.currentLevel < 10 ? 10 : titleInfo.currentLevel < 20 ? 20 : titleInfo.currentLevel < 30 ? 30 : null;
   const nextTierAdj = nextTierLevel ? getTitleAdjectiveForLevel(nextTierLevel) : null;
   const { under14: isUnder14 } = getUnder14DesignFlags(userAccount);
+  const slotSummary = getFreeSlotSummary(userStats, collectedCount);
   const questAlertOn = Boolean(userStats.questAlertsEnabled);
 
   const handleConfirmCancellation = () => {
@@ -797,7 +801,9 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                         {userStats.isProUser ? 'PRO' : '무료'}
                       </span>
                       <span className="text-[14px] font-bold text-[#202320] truncate tabular-nums">
-                        {userStats.isProUser ? '무제한 도감 이용 중' : `무료 도감 ${collectedCount} / 10칸`}
+                        {userStats.isProUser
+                          ? '무제한 도감 이용 중'
+                          : `무료 도감 ${slotSummary.usedSlots} / ${slotSummary.totalFreeSlots}칸`}
                       </span>
                     </div>
                     <span className="text-[13px] text-[#8c948a] font-medium flex items-center gap-0.5 shrink-0 whitespace-nowrap">
@@ -909,10 +915,21 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                     {!isUnder14 && (
                       <button
                         type="button"
-                        onClick={() => onShowToast('초대 링크가 복사되었어요.')}
+                        onClick={() => {
+                          if (onOpenInviteEvent) {
+                            onOpenInviteEvent();
+                          } else {
+                            onShowToast('초대 링크가 복사되었어요.');
+                          }
+                        }}
                         className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fbfbfb] transition-colors cursor-pointer"
                       >
-                        <span className="text-[15px] font-semibold text-[#202320]">친구 초대</span>
+                        <div>
+                          <span className="text-[15px] font-semibold text-[#202320] block">친구 초대</span>
+                          <span className="text-[12px] text-[#6d8911] font-medium mt-0.5 block tabular-nums">
+                            출시 이벤트 · 나도 친구도 +1칸 ({slotSummary.completedInvitesCount}/{slotSummary.maxInvites}명)
+                          </span>
+                        </div>
                         <ChevronRight className="w-4 h-4 text-[#8c948a]" />
                       </button>
                     )}
@@ -1044,8 +1061,8 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
         <div className="fixed inset-0 z-60 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-[24px] max-w-sm w-full p-6 border border-[#e6e9e5] shadow-2xl space-y-4">
             <h3 className="text-[17px] font-bold text-[#202320]">정말 구독을 해지하시겠어요?</h3>
-            <p className="text-[13px] text-[#555c54] leading-relaxed">
-              해지하셔도 이미 모은 도감은 평생 안전하게 보존되며, 새 생물 등록만 무료 10칸 기준으로 전환됩니다.
+            <p className="text-[13px] text-[#555c54] leading-relaxed tabular-nums">
+              해지하셔도 이미 모은 도감은 평생 안전하게 보존되며, 새 생물 등록만 무료 {slotSummary.totalFreeSlots}칸 기준으로 전환됩니다.
             </p>
             <div className="flex gap-2 pt-1">
               <button

@@ -18,6 +18,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import L from 'leaflet';
 import { SPECIES_ECOLOGY_ENCYCLOPEDIA } from '../data/hotspots';
 import { BIOBLITZ_HOTSPOTS } from '../data/communityMapData';
+import { resolveRepresentativeIndex } from '../utils/representativePhoto';
 
 interface EditSpecimenModalProps {
   specimen: Specimen;
@@ -424,11 +425,14 @@ export const EditSpecimenModal: React.FC<EditSpecimenModalProps> = ({
           {
             id: 'default-obs',
             photoUrl: specimen.originalImage || specimen.stickerImage || '',
+            isRepresentative: true,
             date: '2026.08.14',
             time: '14:20',
             location: specimen.habitatType || '야외 서식지',
           },
         ];
+
+  const repObsIndex = resolveRepresentativeIndex(observations, specimen.originalImage);
 
   const handleExecuteDeleteObservation = () => {
     if (onDeleteObservation) {
@@ -861,7 +865,7 @@ export const EditSpecimenModal: React.FC<EditSpecimenModalProps> = ({
 
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                   {observations.map((obs, idx) => {
-                    const isCurrent = activeObsIndex === idx;
+                    const isRep = idx === repObsIndex;
                     return (
                       <div
                         key={`icon-del-${obs.id || idx}`}
@@ -872,7 +876,7 @@ export const EditSpecimenModal: React.FC<EditSpecimenModalProps> = ({
                           alt=""
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                         />
-                        {isCurrent && (
+                        {isRep && (
                           <div className="absolute top-1 left-1 bg-amber-400 text-stone-950 text-[8px] font-black px-1 py-0.5 rounded shadow">
                             대표
                           </div>

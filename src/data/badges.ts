@@ -212,12 +212,23 @@ export const EXPLORER_BADGES_MASTER: ExplorerBadgeDefinition[] = [
   },
 ];
 
-export const TOTAL_POLICY_BADGES_ADULT = 45;
-export const TOTAL_POLICY_BADGES_UNDER14 = 43; // 커뮤니티 뱃지 2개(첫 탐험 메모 · 첫 하트) 제외
+export const TOTAL_POLICY_BADGES_ADULT = EXPLORER_BADGES_MASTER.length;
+export const TOTAL_POLICY_BADGES_UNDER14 = EXPLORER_BADGES_MASTER.filter((b) => !b.isCommunityOnly).length;
 
 export interface EvaluatedBadge extends ExplorerBadgeDefinition {
   isUnlocked: boolean;
+  currentProgress: number;
+  progressPct: number;
   unlockedAt?: string;
+}
+
+function getLatestCollectedDate(list: Specimen[]): string | undefined {
+  const dates = list
+    .flatMap((s) => (s.observations || []).map((o) => o.date || ''))
+    .filter((d) => /^\d{4}[.-]\d{1,2}[.-]\d{1,2}/.test(d))
+    .map((d) => d.replace(/-/g, '.'))
+    .sort((a, b) => b.localeCompare(a));
+  return dates[0];
 }
 
 export function evaluateExplorerBadges(
@@ -228,13 +239,13 @@ export function evaluateExplorerBadges(
   const { under14 } = getUnder14DesignFlags(userAccount);
   const safeSpecimens = specimens || [];
   const collectedList = safeSpecimens.filter((s) => s.isCollected && !s.isPending);
-  const plantCount = collectedList.filter((s) => s.category === 'plants').length;
-  const insectCount = collectedList.filter((s) => s.category === 'insects').length;
-  const birdCount = collectedList.filter((s) => s.category === 'birds').length;
-  const mammalCount = collectedList.filter((s) => s.category === 'mammals').length;
-  const aquaticCount = collectedList.filter(
+  const plantList = collectedList.filter((s) => s.category === 'plants');
+  const insectList = collectedList.filter((s) => s.category === 'insects');
+  const birdList = collectedList.filter((s) => s.category === 'birds');
+  const mammalList = collectedList.filter((s) => s.category === 'mammals');
+  const aquaticList = collectedList.filter(
     (s) => s.category === 'fishes' || s.category === 'crustaceans' || s.category === 'mollusks'
-  ).length;
+  );
   const streakDays = userStats?.streakDays || 0;
   const userUnlockedIds = new Set(userStats?.badges || []);
   const totalObsCount = collectedList.reduce(
@@ -242,63 +253,117 @@ export function evaluateExplorerBadges(
     0
   );
 
+  let ownMemoCount = 0;
+  let likedMemoCount = 0;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const rawMemos = window.localStorage.getItem('ecodex_map_community_memos_v1');
+      if (rawMemos) {
+        const parsed = JSON.parse(rawMemos) as Array<{ authorId?: string; likedByMe?: boolean }>;
+        if (Array.isArray(parsed)) {
+          ownMemoCount = parsed.filter((m) => m.authorId === 'me').length;
+          likedMemoCount = parsed.filter((m) => Boolean(m.likedByMe)).length;
+        }
+      }
+    }
+  } catch {
+    // ignore storage read error
+  }
+
   // 14세 미만은 커뮤니티 뱃지 2개(첫 탐험 메모 · 첫 하트)를 숨긴다 (6장)
   const visibleMaster = under14
     ? EXPLORER_BADGES_MASTER.filter((b) => !b.isCommunityOnly)
     : EXPLORER_BADGES_MASTER;
 
-  return visibleMaster.map((def) => {
-    let current = 0;
+  const nonLegendBadges = visibleMaster.filter((b) => b.id !== 'badge-14');
+  const evaluatedNonLegend = nonLegendBadges.map((def) => {
+    let rawCurrent = 0;
+    let sourceList: Specimen[] = collectedList;
     switch (def.id) {
       case 'badge-01':
-        current = Math.min(1, collectedList.length);
+        rawCurrent = collectedList.length;
         break;
       case 'badge-att-7':
       case 'badge-att-14':
       case 'badge-att-30':
-        current = streakDays;
+        rawCurrent = streakDays;
         break;
       case 'badge-03':
-        current = plantCount;
+        rawCurrent = plantList.length;
+        sourceList = plantList;
         break;
       case 'badge-04':
-        current = birdCount;
+        rawCurrent = birdList.length;
+        sourceList = birdList;
         break;
       case 'badge-05':
-        current = insectCount;
+        rawCurrent = insectList.length;
+        sourceList = insectList;
         break;
       case 'badge-06':
-        current = collectedList.length;
+        rawCurrent = collectedList.length;
         break;
       case 'badge-07':
-        current = userStats?.exploredHabitats?.length || 0;
+        rawCurrent = userStats?.exploredHabitats?.length || 0;
         break;
       case 'badge-08':
-        current = totalObsCount;
+        rawCurrent = totalObsCount;
         break;
       case 'badge-09':
-        current = collectedList.length;
+        rawCurrent = collectedList.length;
         break;
       case 'badge-10':
-        current = mammalCount;
+        rawCurrent = mammalList.length;
+        sourceList = mammalList;
         break;
       case 'badge-13':
-        current = aquaticCount;
+        rawCurrent = aquaticList.length;
+        sourceList = aquaticList;
         break;
-      case 'badge-14':
-        current = userUnlockedIds.size;
+      case 'badge-comm-memo':
+        rawCurrent = ownMemoCount;
+        break;
+      case 'badge-comm-heart':
+        rawCurrent = likedMemoCount;
         break;
       default:
-        current = 0;
+        rawCurrent = 0;
     }
 
-    // 뱃지 상태는 획득 / 미획득 두 상태만 존재 (5-2)
     const isUnlocked =
-      userUnlockedIds.has(def.id) || (def.targetProgress > 0 && current >= def.targetProgress);
+      userUnlockedIds.has(def.id) || (def.targetProgress > 0 && rawCurrent >= def.targetProgress);
+    const currentProgress = isUnlocked
+      ? def.targetProgress
+      : Math.min(def.targetProgress, Math.max(0, rawCurrent));
+    const progressPct =
+      def.targetProgress > 0 ? Math.min(100, Math.round((currentProgress / def.targetProgress) * 100)) : 0;
+
     return {
       ...def,
       isUnlocked,
-      unlockedAt: isUnlocked ? '2026.11.22' : undefined,
+      currentProgress,
+      progressPct,
+      unlockedAt: isUnlocked ? getLatestCollectedDate(sourceList) : undefined,
+    };
+  });
+
+  const unlockedOtherCount = evaluatedNonLegend.filter((b) => b.isUnlocked).length;
+
+  return visibleMaster.map((def) => {
+    if (def.id !== 'badge-14') {
+      return evaluatedNonLegend.find((b) => b.id === def.id)!;
+    }
+    const legendTarget = nonLegendBadges.length;
+    const isUnlocked = userUnlockedIds.has(def.id) || unlockedOtherCount >= legendTarget;
+    const currentProgress = isUnlocked ? legendTarget : unlockedOtherCount;
+    const progressPct = legendTarget > 0 ? Math.min(100, Math.round((currentProgress / legendTarget) * 100)) : 0;
+    return {
+      ...def,
+      targetProgress: legendTarget,
+      isUnlocked,
+      currentProgress,
+      progressPct,
+      unlockedAt: isUnlocked ? getLatestCollectedDate(collectedList) : undefined,
     };
   });
 }

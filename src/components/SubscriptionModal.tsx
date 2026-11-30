@@ -6,16 +6,21 @@ import {
   ChevronLeft,
   CheckCircle2,
   RotateCcw,
+  Gift,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import confetti from 'canvas-confetti';
 import { UserStats, UserAccount } from '../types';
+import { getFreeSlotSummary } from '../utils/referralEvent';
+import { getUnder14DesignFlags } from '../utils/levelPolicy';
 
 interface SubscriptionModalProps {
   isOpen: boolean;
   onClose: () => void;
   userStats: UserStats;
   userAccount?: UserAccount;
+  collectedCount?: number;
+  onOpenInviteEvent?: () => void;
   onSubscribe: (planType: 'monthly' | 'yearly' | 'lifetime' | 'free') => void;
   onShowToast: (msg: string) => void;
 }
@@ -25,6 +30,8 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
   onClose,
   userStats,
   userAccount,
+  collectedCount,
+  onOpenInviteEvent,
   onSubscribe,
   onShowToast,
 }) => {
@@ -39,7 +46,14 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
 
   if (!isOpen) return null;
 
-  const collectedFreeCount = Math.min(10, Math.max(0, 10 - (userStats.freeScans ?? 10)));
+  const { under14: isUnder14 } = getUnder14DesignFlags(userAccount);
+  const slotSummary = getFreeSlotSummary(
+    userStats,
+    typeof collectedCount === 'number'
+      ? Math.max(0, collectedCount)
+      : Math.max(0, 10 - (userStats.freeScans ?? 10))
+  );
+  const collectedFreeCount = slotSummary.usedSlots;
 
   const handleCheckout = () => {
     setIsProcessing(true);
@@ -141,14 +155,14 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
                         : userStats.planType === 'monthly'
                         ? '3,300원 / 월'
                         : '29,000원 / 년')
-                      : '기본 기능 이용 가능 (10칸 제한)'}
+                      : `기본 기능 이용 가능 (${slotSummary.totalFreeSlots}칸 제한)`}
                   </p>
                 </div>
 
                 <div className={`pt-3 border-t flex items-center justify-between text-[13px] ${isSubscribed ? 'border-white/15' : 'border-[#e6e9e5]'}`}>
                   <span className={isSubscribed ? 'text-white/75' : 'text-[#555c54]'}>내 도감</span>
                   <span className={`font-bold tabular-nums ${isSubscribed ? 'text-[#c4eb43]' : 'text-[#202320]'}`}>
-                    {isSubscribed ? '무제한 칸 활성화됨' : '10칸 제한'}
+                    {isSubscribed ? '무제한 칸 활성화됨' : `${slotSummary.usedSlots} / ${slotSummary.totalFreeSlots}칸`}
                   </span>
                 </div>
               </div>
@@ -229,15 +243,15 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
               {/* Hero Title with Lime Marker Highlight */}
               <div className="space-y-2">
                 <h2 className="text-[28px] font-bold text-[#202320] leading-[1.28] tracking-tight">
-                  10칸을 넘어,
+                  {slotSummary.totalFreeSlots}칸을 넘어,
                   <br />
                   <span className="inline-block px-1.5 py-0.5 rounded-md bg-[#c4eb43]/55 text-[#202320]">
                     끝까지
                   </span>{' '}
                   모아 보세요
                 </h2>
-                <p className="text-[13px] text-[#8c948a]">
-                  지금 {collectedFreeCount}칸을 모았어요. 칸 제한 없이 계속 모을 수 있어요.
+                <p className="text-[13px] text-[#8c948a] tabular-nums">
+                  지금 {collectedFreeCount} / {slotSummary.totalFreeSlots}칸을 모았어요. 칸 제한 없이 계속 모을 수 있어요.
                 </p>
               </div>
 
@@ -348,6 +362,30 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
                   </span>
                 </button>
               </div>
+
+              {/* Launch Referral Event Card */}
+              {!isSubscribed && !isUnder14 && slotSummary.canEarnMoreInvites && onOpenInviteEvent && (
+                <button
+                  type="button"
+                  onClick={onOpenInviteEvent}
+                  className="w-full p-4 rounded-[20px] bg-[#f4fbdd] hover:bg-[#eaf6c3] border border-[#c4eb43] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-white border border-[#c4eb43] text-[#6d8911] flex items-center justify-center shrink-0">
+                      <Gift className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-bold text-[#202320] truncate">
+                        출시 이벤트 · 친구 초대하고 +1칸 받기
+                      </p>
+                      <p className="text-[12px] text-[#555c54] mt-0.5 tabular-nums">
+                        나도 친구도 +1칸 · 남은 초대 {slotSummary.remainingInvites}명
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[#6d8911] shrink-0" />
+                </button>
+              )}
             </div>
 
             {/* Bottom Fixed CTA + Legal Caption */}
@@ -432,8 +470,8 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
           <div className="absolute inset-0 z-70 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
             <div className="bg-white rounded-[24px] p-6 max-w-xs w-full text-center space-y-4 border border-[#e6e9e5] shadow-2xl">
               <h4 className="text-[16px] font-bold text-[#202320]">정말 구독을 해지하시겠어요?</h4>
-              <p className="text-[13px] text-[#555c54] leading-relaxed">
-                구독을 해지하시면 무료 회원(10칸 제한)으로 전환됩니다. 이미 모은 도감은 평생 보존돼요.
+              <p className="text-[13px] text-[#555c54] leading-relaxed tabular-nums">
+                구독을 해지하시면 무료 회원({slotSummary.totalFreeSlots}칸 제한)으로 전환됩니다. 이미 모은 도감은 평생 보존돼요.
               </p>
               <div className="space-y-2 pt-1">
                 <button

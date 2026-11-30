@@ -1,5 +1,4 @@
 import { Specimen, UserAccount, UserStats, EXPLORER_TITLES } from '../types';
-import { evaluateExplorerBadges } from '../data/badges';
 import { getLevelFromXp, getTitleAdjectiveForLevel, NEW_SPECIES_XP_REWARD } from './levelPolicy';
 import { NATURALIST_PERSONAS } from '../data/hotspots';
 
@@ -29,11 +28,11 @@ export function getExplorerTitleInfo(
   const personaTitle = EXPLORER_TITLES.ko.personas[personaKey]?.title || personaMeta.title;
   const defaultTitle = `${titleAdj} ${personaTitle}`;
 
-  const badges = evaluateExplorerBadges(safeSpecimens, userStats, userAccount);
   const hasNightObs = collected.some((sp) =>
     (sp.observations || []).some((obs) => {
+      if (obs.isCapturedWithLens !== true) return false;
       const hour = parseInt((obs.time || '').split(':')[0] || '', 10);
-      return !Number.isNaN(hour) && (hour >= 19 || hour <= 5);
+      return !Number.isNaN(hour) && hour >= 0 && hour < 6;
     })
   );
   const earliestDate =
@@ -64,9 +63,9 @@ export function getExplorerTitleInfo(
     {
       id: 'title-night-owl',
       title: '한밤의 올빼미',
-      subtitle: `숨겨진 칭호 · ${earliestDate}에 얻었어요`,
+      subtitle: `숨겨진 칭호 · 한밤·새벽 라이브 촬영 (${earliestDate})`,
       isHidden: true,
-      isUnlocked: hasNightObs || badges.filter((b) => b.isUnlocked).length >= 3,
+      isUnlocked: hasNightObs,
       unlockedAt: earliestDate,
     },
     {

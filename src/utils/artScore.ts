@@ -1,4 +1,24 @@
-// 예술 점수 산출 (포켓몬 스냅 · 젰다 5대 구도 기반 채점). LensView와 온보딩이 같은 결과를 쓰도록 공용으로 둡니다.
+// 예술 점수 산출 (배율, 시선, 배경, 선명도 4대 도감 사진 지표 기반 채점, 각 25점 만점 총 100점)
+
+export type PhotoGrade = 'S' | 'A' | 'B' | 'C' | 'D' | 'F';
+
+/**
+ * 백엔드(/api/analyze-photo-art)와 동일한 단일 등급 판정 규칙
+ * - S: 90~100점
+ * - A: 80~89점
+ * - B: 68~79점
+ * - C: 52~67점
+ * - D: 38~51점 (피사체 일치 상태의 46~51점 저화질/구도 미흡 구간 및 불일치 38~45점 포함)
+ * - F: 0~37점
+ */
+export function computePhotoGrade(total: number): PhotoGrade {
+  if (total >= 90) return 'S';
+  if (total >= 80) return 'A';
+  if (total >= 68) return 'B';
+  if (total >= 52) return 'C';
+  if (total >= 38) return 'D';
+  return 'F';
+}
 
 export const getArtScore = (preset: any, seedIndex: number) => {
   const name = preset?.name || 'specimen';
@@ -9,40 +29,43 @@ export const getArtScore = (preset: any, seedIndex: number) => {
   }
   seed += seedIndex * 23;
 
-  // 5 criteria (each max 20) -> Total max 100
-  const pose = 16 + (seed % 5); // 16 ~ 20
-  const size = 16 + ((seed * 3) % 5); // 16 ~ 20
-  const direction = 15 + ((seed * 7) % 6); // 15 ~ 20
-  const background = 16 + ((seed * 11) % 5); // 16 ~ 20
-  const clarity = 16 + ((seed * 13) % 5); // 16 ~ 20
-  const total = pose + size + direction + background + clarity;
+  // 4 criteria (each max 25) -> Total max 100
+  const scale = 19 + (seed % 7); // 19 ~ 25 (배율)
+  const gaze = 19 + ((seed * 3) % 7); // 19 ~ 25 (시선)
+  const background = 19 + ((seed * 7) % 7); // 19 ~ 25 (배경)
+  const sharpness = 19 + ((seed * 11) % 7); // 19 ~ 25 (선명도)
+  const total = Math.min(100, scale + gaze + background + sharpness);
 
-  let grade: 'S' | 'A' | 'B' | 'C' = 'B';
+  const grade = computePhotoGrade(total);
   let stars = 3;
-  let gradeTitle = '우수 관찰작 (Good Shot)';
+  let gradeTitle = '표준 현장 관찰 기록 (B-Rank Standard)';
   let feedbackTip = '피사체가 중앙에 안정적으로 위치하며 자연스러운 생태 활동을 잘 담아냈습니다.';
 
-  if (total >= 93) {
-    grade = 'S';
+  if (total >= 90) {
     stars = 5;
-    gradeTitle = '★ 전설적인 하이랄 명작 포착 (S-Rank Masterpiece)';
-    feedbackTip = '황금비율과 완벽한 시선 처리! 박물관 명예의 전당 등재 수준의 완벽한 구도입니다.';
-  } else if (total >= 85) {
-    grade = 'A';
+    gradeTitle = '명작 생태 포착 (S-Rank Masterpiece)';
+    feedbackTip = '배율·시선·배경·선명도가 모두 완벽합니다! 도감 대표 표본 수준의 명작이에요.';
+  } else if (total >= 80) {
     stars = 4;
-    gradeTitle = '★ 마스터피스 도감 사진 (A-Rank Excellent)';
-    feedbackTip = '피사체의 생동감이 탁월합니다. 앵글을 살짝만 더 낮추면 S등급 100점을 달성할 수 있습니다.';
-  } else if (total >= 75) {
-    grade = 'B';
+    gradeTitle = '우수 생태 도감 구도 (A-Rank Excellent)';
+    feedbackTip = '피사체의 생동감과 선명도가 뛰어납니다. 시선 방향 여백을 조금 더 두면 S등급을 달성할 수 있어요.';
+  } else if (total >= 68) {
     stars = 3;
-    gradeTitle = '표준 도감 구도 (B-Rank Standard)';
-    feedbackTip = '자연광이 드는 방향에서 피사체가 중앙에 오도록 줌을 조절해 재도전해 보세요.';
-  } else {
-    grade = 'C';
+    gradeTitle = '표준 현장 관찰 기록 (B-Rank Standard)';
+    feedbackTip = '자연광 아래에서 한 걸음 더 다가가 배율과 초점을 맞추면 더 높은 점수를 받을 수 있어요.';
+  } else if (total >= 52) {
     stars = 2;
     gradeTitle = '관찰 기록용 (C-Rank Entry)';
-    feedbackTip = '배경과 피사체가 겹치지 않게 거리와 포커스를 조정해 재도전해 보세요.';
+    feedbackTip = '배경과 피사체가 겹치지 않게 거리를 조절하고 초점을 고정해 재촬영해 보세요.';
+  } else if (total >= 38) {
+    stars = 1;
+    gradeTitle = '재촬영 권장 (D-Rank Low Quality)';
+    feedbackTip = '배율·구도 또는 선명도가 기준에 못 미칩니다. 피사체에 가까이 다가가 다시 촬영해 보세요.';
+  } else {
+    stars = 1;
+    gradeTitle = '동정 불가 · 재촬영 필요 (F-Rank)';
+    feedbackTip = '피사체가 확인되지 않거나 초점이 크게 이탈했습니다. 목표 생물을 다시 포착해 주세요.';
   }
 
-  return { pose, size, direction, background, clarity, total, grade, stars, gradeTitle, feedbackTip };
+  return { scale, gaze, background, sharpness, total, grade, stars, gradeTitle, feedbackTip };
 };

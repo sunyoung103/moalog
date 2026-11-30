@@ -1,5 +1,7 @@
 import express from "express";
 import path from "path";
+import crypto from "crypto";
+import fs from "fs";
 import { createServer as createViteServer } from "vite";
 import dotenv from "dotenv";
 import { GoogleGenAI, Type } from "@google/genai";
@@ -30,9 +32,167 @@ function getGemini(): GoogleGenAI | null {
 // In-memory Caches to optimize quota usage and avoid repeated API calls
 const ecologyDetailsCache = new Map<string, any>();
 
+// Sanitized Anonymous Memo Share Store (/m/{code})
+interface SanitizedSharedMemo {
+  code: string;
+  speciesKoreanName: string;
+  speciesScientificName: string;
+  category: string;
+  memoText: string;
+  photoUrls: string[];
+  regionLabel: string;
+  isProtectedSpecies: boolean;
+  authorName: string;
+  authorTitle: string;
+  authorEmoji: string;
+  createdAt: string;
+  sharedAt: string;
+}
+
+const SHARED_MEMO_STORE_PATH = path.join(process.cwd(), ".moalog-shared-memos.json");
+const sharedMemoStore = new Map<string, SanitizedSharedMemo>();
+const SHARE_CODE_REGEX = /^[a-zA-Z0-9_-]{6,16}$/;
+
+function loadSharedMemosFromDisk() {
+  try {
+    if (!fs.existsSync(SHARED_MEMO_STORE_PATH)) return;
+    const raw = fs.readFileSync(SHARED_MEMO_STORE_PATH, "utf-8");
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (item && typeof item.code === "string" && SHARE_CODE_REGEX.test(item.code)) {
+          sharedMemoStore.set(item.code, item);
+        }
+      }
+    }
+  } catch {
+    // Ignore disk read error
+  }
+}
+
+function persistSharedMemosToDisk() {
+  try {
+    const entries = Array.from(sharedMemoStore.values()).slice(-500);
+    fs.writeFileSync(SHARED_MEMO_STORE_PATH, JSON.stringify(entries), "utf-8");
+  } catch {
+    // Ignore disk write error
+  }
+}
+
+function isSafeShareImageUrl(url: unknown): url is string {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > 5_000_000) return false;
+  if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) return true;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.includes("..")) {
+    return /^\/[a-zA-Z0-9_./%-]+$/.test(trimmed);
+  }
+  return /^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-zA-Z0-9+/=]+$/.test(trimmed);
+}
+
+loadSharedMemosFromDisk();
+
 // Health check endpoint
 app.get("/api/health", (req, res) => {
   res.json({ status: "ok", app: "Moalog", timestamp: new Date().toISOString() });
+});
+
+// Create anonymous /m/{code} share link (strictly strips authorId, email, exact coordinates, and protected placeName)
+app.post("/api/memos/share", (req, res) => {
+  const body = req.body || {};
+  if (body.isUnder14 === true) {
+    return res.status(403).json({
+      success: false,
+      errorCode: "UNDER14_SHARE_BLOCKED",
+      message: "만 14세 미만 회원은 외부 공유 링크를 만들 수 없어요.",
+    });
+  }
+
+  const speciesKoreanName =
+    typeof body.speciesKoreanName === "string" ? body.speciesKoreanName.trim().slice(0, 80) : "";
+  const memoText =
+    typeof body.memoText === "string" ? body.memoText.trim().slice(0, 800) : "";
+
+  if (!speciesKoreanName || !memoText) {
+    return res.status(400).json({
+      success: false,
+      errorCode: "INVALID_MEMO_PAYLOAD",
+      message: "공유할 생물 이름과 메모 내용을 확인해 주세요.",
+    });
+  }
+
+  const isProtectedSpecies = Boolean(body.isProtectedSpecies);
+  const rawRegionLabel =
+    typeof body.regionLabel === "string" ? body.regionLabel.trim().slice(0, 80) : "";
+  // Never store protected species placeName or raw lat/lng/authorId/email
+  const safeRegionLabel = rawRegionLabel || (isProtectedSpecies ? "광역 보호 권역" : "주변 탐험 권역");
+
+  const candidatePhotos: string[] = [];
+  if (Array.isArray(body.photoUrls)) {
+    for (const u of body.photoUrls) {
+      if (isSafeShareImageUrl(u) && !candidatePhotos.includes(u)) {
+        candidatePhotos.push(u.trim());
+        if (candidatePhotos.length >= 5) break;
+      }
+    }
+  } else if (isSafeShareImageUrl(body.photoUrl)) {
+    candidatePhotos.push(body.photoUrl.trim());
+  }
+
+  const code = crypto.randomBytes(6).toString("base64url");
+  const record: SanitizedSharedMemo = {
+    code,
+    speciesKoreanName,
+    speciesScientificName:
+      typeof body.speciesScientificName === "string"
+        ? body.speciesScientificName.trim().slice(0, 100)
+        : "",
+    category:
+      typeof body.category === "string" ? body.category.trim().slice(0, 32) : "others",
+    memoText,
+    photoUrls: candidatePhotos,
+    regionLabel: safeRegionLabel,
+    isProtectedSpecies,
+    authorName:
+      typeof body.authorName === "string" && body.authorName.trim()
+        ? body.authorName.trim().slice(0, 40)
+        : "모아로그 탐험가",
+    authorTitle:
+      typeof body.authorTitle === "string" ? body.authorTitle.trim().slice(0, 40) : "생태 탐험가",
+    authorEmoji:
+      typeof body.authorEmoji === "string" ? body.authorEmoji.trim().slice(0, 8) : "🧭",
+    createdAt:
+      typeof body.createdAt === "string" ? body.createdAt.trim().slice(0, 32) : "최근 기록",
+    sharedAt: new Date().toISOString(),
+  };
+
+  sharedMemoStore.set(code, record);
+  persistSharedMemosToDisk();
+
+  return res.status(201).json({
+    success: true,
+    data: {
+      code,
+      path: `/m/${code}`,
+      regionLabel: record.regionLabel,
+    },
+  });
+});
+
+// Resolve anonymous shared memo by code (returns only sanitized public fields)
+app.get("/api/memos/share/:code", (req, res) => {
+  const code = String(req.params.code || "").trim();
+  if (!SHARE_CODE_REGEX.test(code)) {
+    return res.status(404).json({ success: false, errorCode: "NOT_FOUND" });
+  }
+  const found = sharedMemoStore.get(code);
+  if (!found) {
+    return res.status(404).json({ success: false, errorCode: "NOT_FOUND" });
+  }
+  return res.json({
+    success: true,
+    data: found,
+  });
 });
 
 // Stage 1: Fast Biological Identification (Gen Bio) endpoint
@@ -221,7 +381,7 @@ ${personaContext}`;
 
     const response = (await Promise.race([
       ai.models.generateContent({
-        model: "gemini-4-hydrogen",
+        model: "gemini-2.5-flash",
         contents,
         config: {
           systemInstruction: systemPrompt,
@@ -290,7 +450,7 @@ ${personaContext}`;
     const parsed = JSON.parse(response.text || "{}");
     return res.json({
       success: true,
-      engine: "gemini-4-hydrogen",
+      engine: "gemini-2.5-flash",
       data: parsed,
     });
   } catch (error: any) {
@@ -323,6 +483,15 @@ ${personaContext}`;
 // Cache for Photo Art Aesthetic & Composition Scoring
 const photoArtScoreCache = new Map<string, any>();
 
+function computePhotoGrade(total: number): "S" | "A" | "B" | "C" | "D" | "F" {
+  if (total >= 90) return "S";
+  if (total >= 80) return "A";
+  if (total >= 68) return "B";
+  if (total >= 52) return "C";
+  if (total >= 38) return "D";
+  return "F";
+}
+
 function getFallbackPhotoArtScore(
   koreanName: string,
   category: string,
@@ -330,7 +499,7 @@ function getFallbackPhotoArtScore(
   location: string = "",
   habitatType: string = ""
 ) {
-  // Deterministic realistic scoring based on species & observation context
+  // Deterministic realistic scoring based on species & observation context (4 metrics x 25 pts = 100 pts)
   const nameHash = (koreanName || "").split("").reduce((acc, c) => acc + c.charCodeAt(0), 0);
   const isGeneric = !koreanName || koreanName === "생물" || koreanName === "unknown";
 
@@ -338,34 +507,32 @@ function getFallbackPhotoArtScore(
     return {
       isSubjectMatched: false,
       targetMatchRate: 35,
-      pose: 8,
-      framing: 9,
-      lighting: 10,
+      scale: 9,
+      gaze: 9,
       background: 8,
       sharpness: 9,
-      total: 44,
-      grade: "D",
-      stars: 2,
+      total: 35,
+      grade: computePhotoGrade(35),
+      stars: 1,
       badgeLabel: "⚠️ 피사체 불일치 / 재촬영 권장",
       fieldNoteCorrelation: "관찰 대상 종의 고유 형질이 불분명하여 실전 필드 노트와의 연계성이 낮습니다.",
-      feedbackTip: "목표 생물이 프레임 중심에 오도록 피사체를 명확히 위치시키고 초점을 고정해 재촬영하세요.",
+      feedbackTip: "목표 생물이 화면의 40~65%를 채우도록 한 걸음 다가가 초점을 고정한 뒤 재촬영하세요.",
       fieldNoteTip: "생물이 주로 출몰하는 시간대와 서식지 식생 환경을 확인 후 접근하세요.",
       compositionAnalysis: "피사체 윤곽이 불명확하거나 목표 생물군과의 일치도가 낮아 생태 도감 등록 기준에 미달합니다.",
       oneLineReview: "목표 생물의 명확한 식별 형질이 프레임 내에 안정적으로 잡히지 않았습니다.",
     };
   }
 
-  // Realistic field-grade photography score (70 ~ 88 points typically, not artificial 95+)
-  const baseScore = 74 + (nameHash % 14); // 74 ~ 87 points (B+ or A-)
-  const pose = Math.min(20, Math.max(12, Math.round(baseScore * 0.21)));
-  const framing = Math.min(20, Math.max(12, Math.round(baseScore * 0.20)));
-  const lighting = Math.min(20, Math.max(11, Math.round(baseScore * 0.19)));
-  const background = Math.min(20, Math.max(11, Math.round(baseScore * 0.19)));
-  const sharpness = Math.min(20, Math.max(12, baseScore - (pose + framing + lighting + background)));
-  const total = pose + framing + lighting + background + sharpness;
+  // Realistic field-grade photography score (74 ~ 89 points typically, each 0~25)
+  const baseScore = 76 + (nameHash % 14); // 76 ~ 89 points
+  const scale = Math.min(25, Math.max(16, Math.round(baseScore * 0.25)));
+  const gaze = Math.min(25, Math.max(16, Math.round(baseScore * 0.25)));
+  const background = Math.min(25, Math.max(15, Math.round(baseScore * 0.24)));
+  const sharpness = Math.min(25, Math.max(16, baseScore - (scale + gaze + background)));
+  const total = scale + gaze + background + sharpness;
 
-  const grade = total >= 90 ? "S" : total >= 80 ? "A" : total >= 68 ? "B" : total >= 50 ? "C" : "D";
-  const stars = total >= 90 ? 5 : total >= 80 ? 4 : total >= 68 ? 3 : 2;
+  const grade = computePhotoGrade(total);
+  const stars = total >= 90 ? 5 : total >= 80 ? 4 : total >= 68 ? 3 : total >= 52 ? 2 : 1;
 
   const badgeLabel =
     total >= 90
@@ -374,7 +541,9 @@ function getFallbackPhotoArtScore(
       ? "우수 생태 도감 구도 (Good Capture)"
       : total >= 68
       ? "표준 현장 관찰 기록 (Field Record)"
-      : "관찰 기록용 (Standard)";
+      : total >= 52
+      ? "관찰 기록용 (Standard)"
+      : "재촬영 권장 (Low Quality)";
 
   const fieldNoteCorrelation = fieldNotes
     ? `필드 노트에 기록된 [${location || habitatType || "자연 서식지"}] 관찰 맥락과 사진의 배경 환경이 자연스럽게 부합합니다.`
@@ -383,9 +552,8 @@ function getFallbackPhotoArtScore(
   return {
     isSubjectMatched: true,
     targetMatchRate: 92,
-    pose,
-    framing,
-    lighting,
+    scale,
+    gaze,
     background,
     sharpness,
     total,
@@ -393,10 +561,10 @@ function getFallbackPhotoArtScore(
     stars,
     badgeLabel,
     fieldNoteCorrelation,
-    feedbackTip: "피사체의 시선 방향에 1/3 여백을 두고, 셔터스피드를 1단계 높여 미세 모션 블러를 억제해 보세요.",
-    fieldNoteTip: `${koreanName}의 주 활동 시간대(이른 아침/해질녘)에 사광(Side Light)을 활용하면 텍스처가 극대화됩니다.`,
-    compositionAnalysis: `피사체가 3분할 교점에 비교적 안정적으로 안착되어 있으며, 주변 ${habitatType || "서식 환경"}과의 대비가 양호합니다.`,
-    oneLineReview: `피사체의 주요 생태 형질이 프레임 내에 안정적으로 배치되어 현장 관찰 가치가 우수합니다.`,
+    feedbackTip: "피사체의 시선 방향에 1/3 여백을 두고, 한 걸음 더 다가가 눈과 핵심 형질에 초점을 맞춰 보세요.",
+    fieldNoteTip: `${koreanName}의 주 활동 시간대(이른 아침/해질녘)에 순광·사광을 활용하면 선명도와 색감이 극대화됩니다.`,
+    compositionAnalysis: `피사체가 적정 배율로 안정감 있게 배치되었으며, 주변 ${habitatType || "서식 환경"}과의 배경 분리가 양호합니다.`,
+    oneLineReview: `피사체의 배율과 핵심 형질 선명도가 안정적으로 포착되어 현장 관찰 가치가 우수합니다.`,
   };
 }
 
@@ -416,7 +584,7 @@ app.post("/api/analyze-photo-art", async (req, res) => {
     date = "",
   } = req.body;
 
-  const cacheKey = `${photoUrl || imageBase64?.slice(0, 120) || koreanName}_${koreanName}_${category}_${fieldNotes?.slice(0, 30)}`;
+  const cacheKey = `v5_${photoUrl || imageBase64?.slice(0, 120) || koreanName}_${koreanName}_${category}_${fieldNotes?.slice(0, 30)}`;
   if (photoArtScoreCache.has(cacheKey)) {
     return res.json({
       success: true,
@@ -425,7 +593,6 @@ app.post("/api/analyze-photo-art", async (req, res) => {
   }
 
   try {
-
     const ai = getGemini();
     if (!ai) {
       const fallback = getFallbackPhotoArtScore(koreanName, category, fieldNotes, location, habitatType);
@@ -466,15 +633,15 @@ app.post("/api/analyze-photo-art", async (req, res) => {
       }
     }
 
-    const systemPrompt = `당신은 내셔널 지오그래픽(National Geographic) 및 BBC Wildlife 생태 사진전 수석 심사위원이자 글로벌 생태학 및 야생 사진학 최고 권위자입니다.
-사용자가 제출한 사진과 관찰 필드 노트 정보를 바탕으로, 다음 3단계에 걸쳐 엄격하고 사실적인 사진학적/생태학적 정밀 심사를 수행하세요. 절대 모든 사진에 무조건적인 만점(90+ S등급)을 주지 말고, 실제 사진의 문제점(초점 이탈, 잘못된 피사체, 흔들림, 인공물 간섭, 구도 불균형 등)을 가감 없이 반영하세요.
+    const systemPrompt = `당신은 내셔널 지오그래픽(National Geographic) 및 BBC Wildlife 생태 사진전 수석 심사위원이자 글로벌 생태학·도감 사진학 권위자입니다.
+사용자가 제출한 사진과 관찰 필드 노트 정보를 바탕으로, 다음 3단계에 걸쳐 엄격하고 사실적인 사진학적/생태학적 정밀 심사를 수행하세요. 절대 모든 사진에 무조건적인 만점(90+ S등급)을 주지 말고, 실제 사진의 문제점(피사체 과소/잘림, 초점 이탈, 잘못된 피사체, 흔들림, 산만한 배경 등)을 가감 없이 반영하세요.
 
 [1단계: 피사체 및 대상 종 일치도 검증 (Target Subject Verification - 최우선)]
 - 사진 속에 목표 대상 생물([${koreanName}], 학명: ${scientificName}, 생물군: ${category})이 실제로 명확하게 존재하는가?
-- 만약 목표 생물과 전혀 다른 피사체(예: 목표가 조류인데 식물 사진이거나, 인물/실내 사물/머그컵/자동차/가구, 혹은 텅 빈 배경/심각한 초점 뭉개짐/오동정)인 경우:
+- 만약 목표 생물과 전혀 다른 피사체(예: 목표가 조류인데 식물 사진이거나, 인물/실내 사물/텅 빈 배경/심각한 초점 뭉개짐/오동정)인 경우:
   * 반드시 isSubjectMatched = false
   * targetMatchRate = 10 ~ 35 (매우 낮음)
-  * 5대 세부 지표(sharpness, framing, lighting, background, pose)는 각각 4~8점(20점 만점 기준)으로 엄격 감점
+  * 4대 세부 지표(scale, gaze, background, sharpness)는 각각 5~11점(25점 만점 기준)으로 엄격 감점
   * total 점수는 반드시 20~45점으로 강등 (grade: 'D' 또는 'F', stars: 1)
   * badgeLabel = '⚠️ 피사체 불일치 (Subject Mismatch)' 또는 '⚠️ 동정 불가 (Unidentifiable)'
   * feedbackTip과 compositionAnalysis, oneLineReview에 목표 생물이 아닌 다른 피사체가 찍혔거나 오동정임을 명확하고 직관적으로 서술
@@ -487,16 +654,27 @@ app.post("/api/analyze-photo-art", async (req, res) => {
   * 관찰 메모: "${fieldNotes || "현장 관찰 기록"}"
 - 사진 속 배경 환경(수목, 하천, 갯벌, 암벽, 도심 화단 등) 및 피사체 행동이 실제 필드 노트와 얼마나 일치하는지 분석하여 fieldNoteCorrelation 문장을 작성하세요.
 
-[3단계: 5대 생태 사진학 구도 정밀 채점 (각 0~20점, 총 100점)]
-1. sharpness (초점 선명도 & 동정 형질 식별도, 0~20점): 눈동자, 꽃술, 날개맥, 깃털 등 핵심 형질의 핀포커스 및 흔들림(Motion blur) 억제도.
-2. framing (구도 밸런스 & 3분할 비율, 0~20점): 피사체 크기 비율(과도한 크롭 vs 너무 작음), 황금비율 교점 배치, 시선 여백(Lead room).
-3. lighting (자연광질 & 노출 명암비, 0~20점): 피사체 원색 보존, 역광/과노출/암부 손실 여부, 자연광 방향성.
-4. background (서식지 배경 맥락 & 심도 분리, 0~20점): 서식지 환경과의 맥락 조화, 아웃포커싱/보케, 산만한 인공물 간섭 배제.
-5. pose (생태 행동 포즈 & 역동성, 0~20점): 먹이활동, 비행, 개화, 경계 등 목표 생물의 자연스러운 생태적 순간 포착.
+[3단계: 4대 생태 도감 사진 지표 정밀 채점 (각 0~25점, 총 100점)]
+1. scale (배율 · 프레임 점유율, 0~25점):
+   - 22~25점: 피사체가 화면 면적의 약 35~75%를 안정적으로 채우며, 전신 또는 핵심 동정 부위(날개·꽃·잎 등)가 프레임 끝에 잘리지 않고 3분할 구도에 균형 있게 배치됨.
+   - 15~21점: 피사체가 다소 작아 세부가 멀어 보이거나(15~30%), 프레임에 꽉 차 일부 끝부분이 살짝 잘림.
+   - 0~14점: 피사체가 너무 작아 점처럼 보이거나(10% 미만), 주요 동정 부위가 심하게 잘림.
+2. gaze (시선 · 포즈 및 앵글, 0~25점):
+   - 22~25점: 동물은 눈맞춤 또는 눈높이(Eye-level) 앵글과 시선 방향 여백(Lead room)이 살아 있고 자연스러운 생태 포즈를 취함. 식물·균류는 꽃술·갓 등 핵심 기관을 정면/사선 각도로 입체감 있게 마주 봄.
+   - 15~21점: 위에서 내려다본 평범한 하이 앵글이거나 뒷모습·측면 위주이지만 형태 파악은 가능함.
+   - 0~14점: 피사체가 등지고 있거나 시선이 프레임 벽에 막혀 답답하며 포즈가 불명확함.
+3. background (배경 · 서식지 맥락 및 분리도, 0~25점):
+   - 22~25점: 자연 서식지 맥락이 살아 있으면서도 적당한 심도(아웃포커싱)와 명도 대비로 피사체 윤곽이 배경과 또렷하게 분리됨(도감 스티커 누끼 추출에 최적).
+   - 15~21점: 배경이 약간 복잡하나 피사체 구별에는 큰 지장이 없음.
+   - 0~14점: 전선·쓰레기·사람 등 인공 간섭물이 많거나 배경과 보호색으로 겹쳐 피사체 윤곽 분리가 어려움.
+4. sharpness (선명도 · 초점 및 자연광 노출, 0~25점):
+   - 22~25점: 눈동자·깃털·날개맥·꽃술 등 핵심 동정 형질에 핀초점이 정확히 맞고 모션 블러가 없으며, 적정 자연광 아래 피사체 본연의 색감과 명암 디테일이 선명함.
+   - 15~21점: 전체 윤곽은 뚜렷하나 미세 질감에 약한 흔들림 또는 역광/과노출·암부 손실이 일부 있음.
+   - 0~14점: 초점 이탈(핀 나감), 심한 손떨림, 저조도 노이즈로 핵심 형질 식별이 어려움.
 
 [등급 체계]:
-- total: sharpness + framing + lighting + background + pose 의 합계 (0~100)
-- grade: 'S' (90~100점) | 'A' (80~89점) | 'B' (68~79점) | 'C' (52~67점) | 'D' (38~51점) | 'F' (0~37점)
+- total: scale + gaze + background + sharpness 의 합계 (0~100)
+- grade: 'S' (90~100점) | 'A' (80~89점) | 'B' (68~79점) | 'C' (52~67점) | 'D' (38~51점: 피사체 일치 저품질/구도 미흡 46~51점 구간 포함, 또는 불일치 38~45점) | 'F' (0~37점: 동정 불가·심각한 불일치)
 - stars: 1 ~ 5
 `;
 
@@ -504,7 +682,7 @@ app.post("/api/analyze-photo-art", async (req, res) => {
     const promptText = `[목표 생물: ${koreanName} (${scientificName || "미상"}, ${category})]
 [필드 노트 정보: 위치=${location || "현장"}, 서식지=${habitatType || "자연"}, 날씨=${weather || "보통"}, 메모=${fieldNotes || "관찰 기록"}]
 
-위 사진의 피사체 일치 여부와 실제 구도, 초점, 빛, 배경을 엄격히 심사하여 5대 지표 점수(각 0~20점, 총 100점)와 실전 필드 노트 연계 피드백을 JSON으로 반환해주세요. 피사체가 목표 대상 생물과 일치하지 않으면 반드시 isSubjectMatched: false로 지정하고 총점을 45점 이하로 감점 처리하세요.`;
+위 사진의 피사체 일치 여부와 실제 배율(scale), 시선(gaze), 배경(background), 선명도(sharpness)를 엄격히 심사하여 4대 지표 점수(각 0~25점, 총 100점)와 실전 필드 노트 연계 피드백을 JSON으로 반환해주세요. 피사체가 목표 대상 생물과 일치하지 않으면 반드시 isSubjectMatched: false로 지정하고 총점을 45점 이하로 감점 처리하세요.`;
 
     if (cleanBase64) {
       contents = {
@@ -525,7 +703,7 @@ app.post("/api/analyze-photo-art", async (req, res) => {
     }
 
     const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
+      model: "gemini-2.5-flash",
       contents: contents,
       config: {
         systemInstruction: systemPrompt,
@@ -535,9 +713,8 @@ app.post("/api/analyze-photo-art", async (req, res) => {
           properties: {
             isSubjectMatched: { type: Type.BOOLEAN },
             targetMatchRate: { type: Type.INTEGER },
-            pose: { type: Type.INTEGER },
-            framing: { type: Type.INTEGER },
-            lighting: { type: Type.INTEGER },
+            scale: { type: Type.INTEGER },
+            gaze: { type: Type.INTEGER },
             background: { type: Type.INTEGER },
             sharpness: { type: Type.INTEGER },
             total: { type: Type.INTEGER },
@@ -553,9 +730,8 @@ app.post("/api/analyze-photo-art", async (req, res) => {
           required: [
             "isSubjectMatched",
             "targetMatchRate",
-            "pose",
-            "framing",
-            "lighting",
+            "scale",
+            "gaze",
             "background",
             "sharpness",
             "total",
@@ -574,21 +750,30 @@ app.post("/api/analyze-photo-art", async (req, res) => {
 
     const parsed = JSON.parse(response.text || "{}");
 
-    // Strict Subject Mismatch Guard:
+    // Clamp each 4-axis score to 0~25 and enforce strict Subject Mismatch Guard
+    const clamp25 = (v: any, def: number) =>
+      typeof v === "number" && !Number.isNaN(v) ? Math.min(25, Math.max(0, Math.round(v))) : def;
+
     if (parsed.isSubjectMatched === false || (typeof parsed.targetMatchRate === "number" && parsed.targetMatchRate < 50)) {
       parsed.isSubjectMatched = false;
       parsed.targetMatchRate = Math.min(parsed.targetMatchRate || 30, 40);
-      parsed.sharpness = Math.min(parsed.sharpness || 6, 8);
-      parsed.framing = Math.min(parsed.framing || 7, 8);
-      parsed.lighting = Math.min(parsed.lighting || 8, 9);
-      parsed.background = Math.min(parsed.background || 6, 8);
-      parsed.pose = Math.min(parsed.pose || 6, 8);
-      parsed.total = parsed.sharpness + parsed.framing + parsed.lighting + parsed.background + parsed.pose;
-      parsed.grade = parsed.total >= 40 ? "D" : "F";
+      parsed.scale = Math.min(clamp25(parsed.scale, 8), 11);
+      parsed.gaze = Math.min(clamp25(parsed.gaze, 8), 11);
+      parsed.background = Math.min(clamp25(parsed.background, 8), 11);
+      parsed.sharpness = Math.min(clamp25(parsed.sharpness, 8), 11);
+      parsed.total = parsed.scale + parsed.gaze + parsed.background + parsed.sharpness;
+      parsed.grade = computePhotoGrade(parsed.total);
       parsed.stars = 1;
       if (!parsed.badgeLabel || !parsed.badgeLabel.includes("불일치")) {
         parsed.badgeLabel = "⚠️ 피사체 불일치 (Subject Mismatch)";
       }
+    } else {
+      parsed.scale = clamp25(parsed.scale, 20);
+      parsed.gaze = clamp25(parsed.gaze, 20);
+      parsed.background = clamp25(parsed.background, 19);
+      parsed.sharpness = clamp25(parsed.sharpness, 20);
+      parsed.total = parsed.scale + parsed.gaze + parsed.background + parsed.sharpness;
+      parsed.grade = computePhotoGrade(parsed.total);
     }
 
     photoArtScoreCache.set(cacheKey, parsed);
@@ -668,7 +853,7 @@ app.post("/api/ecology-details", async (req, res) => {
 
     const apiCallPromise = (async () => {
       return await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
+        model: "gemini-2.5-flash",
         contents: promptText,
         config: {
           systemInstruction: systemPrompt,
@@ -848,7 +1033,7 @@ app.post("/api/species-chat", async (req, res) => {
 
     const response = (await Promise.race([
       ai.models.generateContent({
-        model: "gemini-4-hydrogen",
+        model: "gemini-2.5-flash",
         contents: prompt,
         config: {
           systemInstruction,

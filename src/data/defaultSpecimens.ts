@@ -116,7 +116,7 @@ export const INITIAL_SPECIMENS: Specimen[] = [
   },
   {
     id: 'sp-003',
-    number: 'No.003',
+    number: 'No.061',
     koreanName: '왕벚나무',
     scientificName: 'Prunus yedoensis',
     category: 'plants',
