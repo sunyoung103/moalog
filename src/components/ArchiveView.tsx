@@ -536,7 +536,7 @@ export function ArchiveView({
     <div className="bg-[#fbfbfb] pb-24" id="archive-view-container">
       {detailCategory ? (
         /* ================= [DETAIL SUB-VIEW] 자세히 > 카테고리 세부 분류 화면 ================= */
-        <div className="max-w-lg mx-auto">
+        <div className="max-w-4xl mx-auto">
           {/* Top Header: <  |  카테고리명  |  Search + Settings */}
           <header className="sticky top-0 z-30 bg-[#fbfbfb]/95 backdrop-blur-xs px-4 pt-3 pb-2">
             <div className="flex items-center justify-between gap-3">
@@ -593,14 +593,14 @@ export function ArchiveView({
                     value={searchQuery}
                     onChange={(e) => onSearchChange?.(e.target.value)}
                     placeholder={`${getCategoryDisplayLabel(detailCategory)} 내 생물 검색...`}
-                    className="w-full h-10 pl-10 pr-9 text-[13px] bg-white rounded-xl focus:outline-none text-[#202320] placeholder:text-[#8c948a] border border-[#e6e9e5] focus:border-black transition-colors"
+                    className="w-full h-11 pl-10 pr-11 text-[13px] bg-white rounded-xl focus:outline-none text-[#202320] placeholder:text-[#8c948a] border border-[#e6e9e5] focus:border-black transition-colors"
                     autoFocus
                   />
                   {searchQuery && (
                     <button
                       type="button"
                       onClick={() => onSearchChange?.('')}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#8c948a] hover:text-[#202320] cursor-pointer"
+                      className="absolute right-1 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg flex items-center justify-center text-[#8c948a] hover:text-[#202320] hover:bg-[#f4f5f4] transition-colors cursor-pointer"
                       aria-label="검색어 지우기"
                     >
                       <X className="w-4 h-4" />
@@ -616,7 +616,7 @@ export function ArchiveView({
             <button
               type="button"
               onClick={() => setDetailOrderTab('all')}
-              className={`text-[15px] whitespace-nowrap transition-colors cursor-pointer py-1 ${
+              className={`text-[15px] whitespace-nowrap transition-colors cursor-pointer min-h-[40px] py-2 flex items-center ${
                 detailOrderTab === 'all'
                   ? 'text-[#202320] font-bold'
                   : 'text-[#8c948a] font-semibold hover:text-[#555c54]'
@@ -631,7 +631,7 @@ export function ArchiveView({
                   key={orderName}
                   type="button"
                   onClick={() => setDetailOrderTab(orderName)}
-                  className={`text-[15px] whitespace-nowrap transition-colors cursor-pointer py-1 ${
+                  className={`text-[15px] whitespace-nowrap transition-colors cursor-pointer min-h-[40px] py-2 flex items-center ${
                     isActive
                       ? 'text-[#202320] font-bold'
                       : 'text-[#8c948a] font-semibold hover:text-[#555c54]'
@@ -704,11 +704,11 @@ export function ArchiveView({
                 )}
               </div>
 
-              <div className="inline-flex bg-[#f4f5f4] p-1 rounded-xl">
+              <div className="inline-flex bg-[#f4f5f4] p-1 rounded-xl shrink-0">
                 <button
                   type="button"
                   onClick={() => setDisplayMode('gallery')}
-                  className={`px-3 py-1 rounded-lg text-[13px] transition-all cursor-pointer ${
+                  className={`px-3 py-1.5 min-h-[32px] rounded-lg text-[13px] transition-all cursor-pointer whitespace-nowrap ${
                     displayMode === 'gallery'
                       ? 'bg-white text-[#202320] font-bold shadow-2xs'
                       : 'text-[#8c948a] font-semibold'
@@ -719,7 +719,7 @@ export function ArchiveView({
                 <button
                   type="button"
                   onClick={() => setDisplayMode('sticker')}
-                  className={`px-3 py-1 rounded-lg text-[13px] transition-all cursor-pointer ${
+                  className={`px-3 py-1.5 min-h-[32px] rounded-lg text-[13px] transition-all cursor-pointer whitespace-nowrap ${
                     displayMode === 'sticker'
                       ? 'bg-white text-[#202320] font-bold shadow-2xs'
                       : 'text-[#8c948a] font-semibold'
@@ -746,99 +746,89 @@ export function ArchiveView({
       ) : (
         <>
           {/* C-01 Underline Sub-tabs: 나의 도감 | 리포트 */}
-          <div className="flex border-b border-[#e6e9e5] bg-white px-4">
-            <button
-              type="button"
-              onClick={() => setActiveSubTab('collection')}
-              className={`flex-1 py-3 text-[15px] transition-colors relative cursor-pointer ${
-                activeSubTab === 'collection'
-                  ? 'text-[#202320] font-bold'
-                  : 'text-[#8c948a] font-semibold hover:text-[#626961]'
-              }`}
-            >
-              <span>나의 도감</span>
-              {activeSubTab === 'collection' && (
-                <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#202320] rounded-full" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveSubTab('report')}
-              className={`flex-1 py-3 text-[15px] transition-colors relative cursor-pointer ${
-                activeSubTab === 'report'
-                  ? 'text-[#202320] font-bold'
-                  : 'text-[#8c948a] font-semibold hover:text-[#626961]'
-              }`}
-            >
-              <span>리포트</span>
-              {activeSubTab === 'report' && (
-                <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#202320] rounded-full" />
-              )}
-            </button>
+          <div className="border-b border-[#e6e9e5] bg-white">
+            <div className="max-w-4xl mx-auto flex px-4">
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('collection')}
+                className={`flex-1 py-3 text-[15px] transition-colors relative cursor-pointer whitespace-nowrap ${
+                  activeSubTab === 'collection'
+                    ? 'text-[#202320] font-bold'
+                    : 'text-[#8c948a] font-semibold hover:text-[#626961]'
+                }`}
+              >
+                <span>나의 도감</span>
+                {activeSubTab === 'collection' && (
+                  <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#202320] rounded-full" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('report')}
+                className={`flex-1 py-3 text-[15px] transition-colors relative cursor-pointer whitespace-nowrap ${
+                  activeSubTab === 'report'
+                    ? 'text-[#202320] font-bold'
+                    : 'text-[#8c948a] font-semibold hover:text-[#626961]'
+                }`}
+              >
+                <span>리포트</span>
+                {activeSubTab === 'report' && (
+                  <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#202320] rounded-full" />
+                )}
+              </button>
+            </div>
           </div>
 
-          <div className="px-4 pt-3.5">
+          <div className="max-w-4xl mx-auto px-4 pt-3.5">
         {activeSubTab === 'collection' ? (
           <div className="space-y-4">
             {/* Free Tier Slot Progress & Launch Referral Banner (Always visible for free users from 0 upward) */}
             {!userStats.isProUser && slotSummary.isOverLimit ? (
-              <div className="bg-[#fff4ef] rounded-[20px] p-4 border border-[#ff5100]/25 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <h4 className="text-[13px] font-bold text-[#202320] tabular-nums">
-                    구독 종료 · 모은 {slotSummary.usedSlots}종은 평생 그대로
+              <div className="bg-[#fff4ef] rounded-[20px] p-4 border border-[#ff5100]/25 space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <h4 className="text-[14px] font-bold text-[#202320] tabular-nums break-keep min-w-0 flex-1">
+                    구독 종료 · 모은 {slotSummary.usedSlots}종 영구 보관
                   </h4>
                   {onOpenSubscriptionModal && (
                     <button
                       type="button"
                       onClick={onOpenSubscriptionModal}
-                      className="px-3 py-1 bg-[#c4eb43] hover:bg-[#b5df32] text-[#202320] font-bold text-[11px] rounded-full transition-colors cursor-pointer shrink-0"
+                      className="min-h-[34px] px-3.5 bg-[#c4eb43] hover:bg-[#b5df32] text-[#202320] font-bold text-[12px] rounded-full transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                     >
-                      이용권
+                      이용권 보기
                     </button>
                   )}
                 </div>
-                <p className="text-xs text-[#626961] leading-relaxed tabular-nums">
-                  새 생물 등록은 무료 기준({slotSummary.totalFreeSlots}칸)이라 지금은 잠겨 있어요. 이미 모은 생물 다시 찍기는 계속 가능해요.
+                <p className="text-[12px] text-[#626961] leading-relaxed tabular-nums break-keep">
+                  새 종 등록만 잠겨 있어요. 이미 모은 종 재관찰은 계속 가능해요.
                 </p>
               </div>
             ) : !userStats.isProUser ? (
-              <div className="bg-white rounded-[20px] p-4 border border-[#e6e9e5] space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-[13px] font-bold text-[#202320] shrink-0">무료 도감</span>
-                    <span className="text-[13px] font-bold text-[#6d8911] tabular-nums">
-                      {slotSummary.usedSlots} / {slotSummary.totalFreeSlots}칸
+              <div className="bg-white rounded-[20px] p-4 border border-[#e6e9e5] space-y-3">
+                {/* Row 1: Clean Title + Bonus tag on left, Exact tabular ratio on right */}
+                <div className="flex items-baseline justify-between gap-3">
+                  <div className="flex items-baseline gap-1.5 min-w-0 flex-wrap">
+                    <span className="text-[14px] font-bold text-[#202320] whitespace-nowrap shrink-0">
+                      무료 도감
                     </span>
                     {slotSummary.totalBonusSlots > 0 && (
-                      <span className="text-[11px] text-[#8c948a] tabular-nums truncate">
-                        · +{slotSummary.totalBonusSlots}칸 이벤트
+                      <span className="text-[11px] font-semibold text-[#6d8911] tabular-nums whitespace-nowrap">
+                        · 이벤트 +{slotSummary.totalBonusSlots}칸
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {!isUnder14 && slotSummary.canEarnMoreInvites && onOpenInviteEvent && (
-                      <button
-                        type="button"
-                        onClick={onOpenInviteEvent}
-                        className="px-2.5 py-1 bg-[#f4fbdd] hover:bg-[#eaf6c3] border border-[#c4eb43] text-[#202320] font-bold text-[11px] rounded-full transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        친구 초대 +1칸
-                      </button>
-                    )}
-                    {onOpenSubscriptionModal && (
-                      <button
-                        type="button"
-                        id="btn-archive-banner-upgrade"
-                        onClick={onOpenSubscriptionModal}
-                        className="px-3 py-1 bg-[#c4eb43] hover:bg-[#b5df32] text-[#202320] font-bold text-[11px] rounded-full transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        이용권
-                      </button>
-                    )}
-                  </div>
+                  <span className="text-[14px] font-bold text-[#6d8911] tabular-nums whitespace-nowrap shrink-0">
+                    {slotSummary.usedSlots} / {slotSummary.totalFreeSlots}칸
+                  </span>
                 </div>
 
+                {/* Row 2: Segmented Slot Progress Bar */}
                 <div
+                  role="progressbar"
+                  aria-label="무료 도감 사용 현황"
+                  aria-valuenow={slotSummary.usedSlots}
+                  aria-valuemin={0}
+                  aria-valuemax={slotSummary.totalFreeSlots}
                   className="grid gap-1"
                   style={{
                     gridTemplateColumns: `repeat(${slotSummary.totalFreeSlots}, minmax(0, 1fr))`,
@@ -854,19 +844,48 @@ export function ArchiveView({
                   ))}
                 </div>
 
-                <div className="flex items-center justify-between text-[11px] text-[#8c948a] font-medium tabular-nums">
-                  <span>
+                {/* Row 3: Remaining slots / Lock status */}
+                <div className="flex items-center justify-between gap-2 text-[12px] text-[#8c948a] font-medium tabular-nums">
+                  <span className="break-keep min-w-0">
                     {slotSummary.isFull
                       ? '모든 무료 칸을 채웠어요'
                       : `${slotSummary.remainingSlots}칸 남음`}
                     {slotSummary.inviteeBonusPending
-                      ? ' · 첫 기록 완료 시 +1칸 추가'
+                      ? ' · 첫 기록 시 +1칸 추가'
                       : ''}
                   </span>
                   {slotSummary.isFull && (
-                    <span className="text-[#ff5100] font-bold">새 종 등록 잠김</span>
+                    <span className="text-[#ff5100] font-bold whitespace-nowrap shrink-0">
+                      새 종 등록 잠김
+                    </span>
                   )}
                 </div>
+
+                {/* Row 4: Dedicated Action Buttons Row (never collides with header text) */}
+                {((!isUnder14 && slotSummary.canEarnMoreInvites && onOpenInviteEvent) || onOpenSubscriptionModal) && (
+                  <div className="flex items-center gap-2 pt-0.5">
+                    {!isUnder14 && slotSummary.canEarnMoreInvites && onOpenInviteEvent && (
+                      <button
+                        type="button"
+                        onClick={onOpenInviteEvent}
+                        className="flex-1 min-w-0 min-h-[38px] px-3 py-2 bg-[#f4fbdd] hover:bg-[#eaf6c3] border border-[#c4eb43] text-[#202320] font-bold text-[12px] rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
+                      >
+                        <Gift className="w-3.5 h-3.5 text-[#6d8911] shrink-0" />
+                        <span>친구 초대 +1칸</span>
+                      </button>
+                    )}
+                    {onOpenSubscriptionModal && (
+                      <button
+                        type="button"
+                        id="btn-archive-banner-upgrade"
+                        onClick={onOpenSubscriptionModal}
+                        className="flex-1 min-w-0 min-h-[38px] px-3.5 py-2 bg-[#c4eb43] hover:bg-[#b5df32] text-[#202320] font-bold text-[12px] rounded-xl transition-colors cursor-pointer flex items-center justify-center whitespace-nowrap"
+                      >
+                        이용권 보기
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {!isUnder14 &&
                   slotSummary.canEarnMoreInvites &&
@@ -877,13 +896,10 @@ export function ArchiveView({
                       onClick={onOpenInviteEvent}
                       className="w-full pt-2.5 border-t border-[#f4f5f4] flex items-center justify-between gap-2 text-left cursor-pointer group"
                     >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Gift className="w-3.5 h-3.5 text-[#6d8911] shrink-0" />
-                        <span className="text-[12px] font-semibold text-[#202320] truncate">
-                          출시 이벤트 · 친구가 가입 후 첫 기록하면 나도 친구도 +1칸
-                        </span>
-                      </div>
-                      <span className="text-[11px] font-bold text-[#6d8911] shrink-0 group-hover:underline tabular-nums">
+                      <span className="text-[12px] font-semibold text-[#202320] break-keep min-w-0 flex-1">
+                        친구 초대 이벤트 · 첫 기록 시 나도 친구도 +1칸
+                      </span>
+                      <span className="text-[12px] font-bold text-[#6d8911] shrink-0 whitespace-nowrap group-hover:underline tabular-nums">
                         {slotSummary.completedInvitesCount}/{slotSummary.maxInvites}명 · 받기
                       </span>
                     </button>
@@ -896,11 +912,11 @@ export function ArchiveView({
                 <div className="w-14 h-14 rounded-2xl bg-[#f4fbdd] border border-[#c4eb43] text-[#6d8911] flex items-center justify-center mb-4 text-xl font-bold">
                   ✦
                 </div>
-                <h3 className="text-[17px] font-bold text-[#202320] mb-1.5">아직 기록된 자연 도감이 없습니다</h3>
+                <h3 className="text-[17px] font-bold text-[#202320] mb-1.5">아직 도감이 비어 있어요</h3>
                 <p className="text-[13px] text-[#626961] mb-6 leading-relaxed max-w-[240px]">
                   {!userAccount?.isLoggedIn
-                    ? '계정에 로그인하면 무료 도감 10칸이 바로 생성돼요'
-                    : '카메라로 주변의 생물을 포착하고 나만의 도감을 채워 보세요'}
+                    ? '로그인하면 무료 도감 10칸이 바로 열려요'
+                    : '첫 생물을 포착하고 나만의 자연 도감을 채워 보세요'}
                 </p>
                 {!userAccount?.isLoggedIn ? (
                   <button
@@ -938,21 +954,23 @@ export function ArchiveView({
 
             {/* C-01 Top Controls Row: Sort Dropdown Left + 카드|스티커 Toggle Right */}
             {isMultiSelectMode ? (
-              <div className="flex items-center justify-between px-3 py-2.5 bg-black text-white rounded-2xl">
-                <div className="flex items-center gap-2">
+              <div className="flex items-center justify-between gap-2 px-3 py-2.5 bg-black text-white rounded-2xl">
+                <div className="flex items-center gap-2 min-w-0">
                   <button
+                    type="button"
                     onClick={() => {
                       setIsMultiSelectMode(false);
                       setSelectedIds([]);
                     }}
-                    className="text-xs font-bold text-[#a5aca4] hover:text-white bg-white/10 px-2.5 py-1.5 rounded-xl cursor-pointer"
+                    className="min-h-[36px] px-3 text-xs font-bold text-[#a5aca4] hover:text-white bg-white/10 rounded-xl cursor-pointer whitespace-nowrap shrink-0"
                   >
                     취소
                   </button>
-                  <span className="text-xs font-bold tabular-nums">{selectedIds.length}개 선택됨</span>
+                  <span className="text-xs font-bold tabular-nums whitespace-nowrap">{selectedIds.length}개 선택됨</span>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
+                    type="button"
                     onClick={() => {
                       if (selectedIds.length === filteredCollectedList.length) {
                         setSelectedIds([]);
@@ -960,19 +978,21 @@ export function ArchiveView({
                         setSelectedIds(filteredCollectedList.map((s) => s.id));
                       }
                     }}
-                    className="text-xs font-bold text-white bg-white/10 px-2.5 py-1.5 rounded-xl cursor-pointer"
+                    className="min-h-[36px] px-3 text-xs font-bold text-white bg-white/10 rounded-xl cursor-pointer whitespace-nowrap"
                   >
                     {selectedIds.length === filteredCollectedList.length && filteredCollectedList.length > 0
                       ? '해제'
                       : '전체'}
                   </button>
                   <button
+                    type="button"
                     onClick={() => {
                       if (selectedIds.length > 0) setIsMultiDeleteConfirmOpen(true);
                     }}
                     disabled={selectedIds.length === 0}
-                    className="p-1.5 rounded-xl text-white bg-[#ff5100] disabled:opacity-40 cursor-pointer flex items-center justify-center"
+                    className="w-10 h-10 rounded-xl text-white bg-[#ff5100] disabled:opacity-40 cursor-pointer flex items-center justify-center transition-opacity"
                     title="선택 기록 삭제"
+                    aria-label="선택 기록 삭제"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -1040,11 +1060,11 @@ export function ArchiveView({
                 </div>
 
                 {/* Right: 카드 | 스티커 Segmented Toggle */}
-                <div className="inline-flex bg-[#f4f5f4] p-1 rounded-xl">
+                <div className="inline-flex bg-[#f4f5f4] p-1 rounded-xl shrink-0">
                   <button
                     type="button"
                     onClick={() => setDisplayMode('gallery')}
-                    className={`px-3 py-1 rounded-lg text-[13px] transition-all cursor-pointer ${
+                    className={`px-3 py-1.5 min-h-[32px] rounded-lg text-[13px] transition-all cursor-pointer whitespace-nowrap ${
                       displayMode === 'gallery'
                         ? 'bg-white text-[#202320] font-bold shadow-2xs'
                         : 'text-[#8c948a] font-semibold'
@@ -1055,7 +1075,7 @@ export function ArchiveView({
                   <button
                     type="button"
                     onClick={() => setDisplayMode('sticker')}
-                    className={`px-3 py-1 rounded-lg text-[13px] transition-all cursor-pointer ${
+                    className={`px-3 py-1.5 min-h-[32px] rounded-lg text-[13px] transition-all cursor-pointer whitespace-nowrap ${
                       displayMode === 'sticker'
                         ? 'bg-white text-[#202320] font-bold shadow-2xs'
                         : 'text-[#8c948a] font-semibold'
@@ -1141,7 +1161,7 @@ export function ArchiveView({
                         <span className="block text-xs font-bold text-stone-900 truncate max-w-[90px]">
                           {sp.koreanName}
                         </span>
-                        <span className="block text-[10px] text-amber-700 font-mono">후보 선택 &gt;</span>
+                        <span className="block text-[10px] text-amber-700 font-semibold">후보 선택 ›</span>
                       </div>
                     </button>
                   ))}
@@ -1480,22 +1500,28 @@ export function ArchiveView({
 
       {/* FLOW P-3 STEP 3: Fixed lock bar when free slot limit is reached */}
       {!userStats.isProUser && slotSummary.isFull && (
-        <div className="fixed bottom-20 left-4 right-4 z-40 max-w-md mx-auto bg-black text-white rounded-[20px] p-3.5 shadow-lg flex items-center justify-between gap-2">
+        <div
+          className={`fixed bottom-20 left-4 right-4 z-40 max-w-md mx-auto bg-black text-white rounded-[20px] p-3.5 shadow-lg flex gap-2.5 ${
+            !isUnder14 && slotSummary.canEarnMoreInvites && onOpenInviteEvent
+              ? 'flex-col sm:flex-row sm:items-center sm:justify-between'
+              : 'flex-row items-center justify-between'
+          }`}
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center text-[#c4eb43] shrink-0">
               <Lock className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <div className="text-[13px] font-bold text-white flex items-center gap-1.5">
-                <span className="truncate">새 생물 등록 잠김</span>
-                <span className="text-[11px] text-[#a5aca4] tabular-nums shrink-0">
+              <div className="text-[13px] font-bold text-white flex items-center gap-1.5 flex-wrap">
+                <span className="whitespace-nowrap">새 생물 등록 잠김</span>
+                <span className="text-[11px] text-[#a5aca4] tabular-nums whitespace-nowrap">
                   · {slotSummary.usedSlots} / {slotSummary.totalFreeSlots}칸
                 </span>
               </div>
-              <p className="text-[11px] text-[#a5aca4] truncate">
+              <p className="text-[11px] text-[#a5aca4] break-keep leading-snug mt-0.5">
                 {!isUnder14 && slotSummary.canEarnMoreInvites
-                  ? '친구 초대로 +1칸 받거나 이용권으로 풀려요'
-                  : '이용권을 시작하면 제한 없이 풀려요'}
+                  ? '친구 초대로 +1칸 받거나 이용권으로 제한을 풀 수 있어요'
+                  : '이용권을 시작하면 제한 없이 등록할 수 있어요'}
               </p>
             </div>
           </div>
@@ -1504,18 +1530,18 @@ export function ArchiveView({
               <button
                 type="button"
                 onClick={onOpenInviteEvent}
-                className="px-3 py-2 bg-white/15 hover:bg-white/25 text-white font-bold text-xs rounded-xl transition-colors cursor-pointer shrink-0"
+                className="flex-1 sm:flex-initial h-9 px-3 bg-white/15 hover:bg-white/25 text-white font-bold text-xs rounded-xl transition-colors cursor-pointer shrink-0 whitespace-nowrap"
               >
-                +1칸 초대
+                친구 초대 +1칸
               </button>
             )}
             {onOpenSubscriptionModal && (
               <button
                 type="button"
                 onClick={onOpenSubscriptionModal}
-                className="px-3 py-2 bg-[#c4eb43] hover:bg-[#b5df32] text-[#202320] font-bold text-xs rounded-xl transition-colors cursor-pointer shrink-0"
+                className="flex-1 sm:flex-initial h-9 px-3.5 bg-[#c4eb43] hover:bg-[#b5df32] text-[#202320] font-bold text-xs rounded-xl transition-colors cursor-pointer shrink-0 whitespace-nowrap"
               >
-                이용권
+                이용권 보기
               </button>
             )}
           </div>

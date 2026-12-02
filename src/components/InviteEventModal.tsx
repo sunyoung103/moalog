@@ -232,12 +232,12 @@ export const InviteEventModal: React.FC<InviteEventModalProps> = ({
             {/* 1. Slot & Reward Progress Summary */}
             <div className="bg-white rounded-[20px] border border-[#e6e9e5] p-4 space-y-3.5">
               <div className="flex items-start justify-between gap-3">
-                <div>
-                  <p className="text-[12px] font-semibold text-[#8c948a]">현재 내 무료 도감</p>
-                  <p className="text-[22px] font-bold text-[#202320] tabular-nums mt-0.5">
+                <div className="min-w-0">
+                  <p className="text-[12px] font-semibold text-[#8c948a] whitespace-nowrap">현재 내 무료 도감</p>
+                  <p className="text-[22px] font-bold text-[#202320] tabular-nums mt-0.5 whitespace-nowrap">
                     {summary.usedSlots} / {summary.totalFreeSlots}칸
                   </p>
-                  <p className="text-[12px] text-[#626961] mt-0.5 tabular-nums">
+                  <p className="text-[12px] text-[#626961] mt-0.5 tabular-nums break-keep">
                     기본 {summary.baseSlots}칸
                     {summary.totalBonusSlots > 0 ? ` + 이벤트 보너스 ${summary.totalBonusSlots}칸` : ''}
                     {' · '}
@@ -245,8 +245,8 @@ export const InviteEventModal: React.FC<InviteEventModalProps> = ({
                   </p>
                 </div>
                 <div className="text-right shrink-0">
-                  <p className="text-[12px] font-semibold text-[#8c948a]">초대 보상</p>
-                  <p className="text-[18px] font-bold text-[#6d8911] tabular-nums mt-0.5">
+                  <p className="text-[12px] font-semibold text-[#8c948a] whitespace-nowrap">초대 보상</p>
+                  <p className="text-[18px] font-bold text-[#6d8911] tabular-nums mt-0.5 whitespace-nowrap">
                     {summary.completedInvitesCount} / {summary.maxInvites}명
                   </p>
                 </div>
@@ -276,7 +276,7 @@ export const InviteEventModal: React.FC<InviteEventModalProps> = ({
               </div>
 
               <p className="text-[12px] text-[#8c948a] pt-1 border-t border-[#f4f5f4] leading-relaxed">
-                최대 {LAUNCH_REFERRAL_MAX_INVITES}명(+5칸, 총 15칸)까지 받을 수 있으며, 이벤트가 끝나도 이미 받은 칸은 평생 유지돼요.
+                최대 {LAUNCH_REFERRAL_MAX_INVITES}명(+5칸, 총 15칸) · 받은 칸은 평생 유지
               </p>
             </div>
 
@@ -289,7 +289,7 @@ export const InviteEventModal: React.FC<InviteEventModalProps> = ({
                     1
                   </span>
                   <p className="leading-snug">
-                    아래 링크나 코드를 친구에게 공유하세요.
+                    초대 링크나 코드를 친구에게 공유하세요.
                   </p>
                 </div>
                 <div className="flex items-start gap-2.5">
@@ -297,7 +297,7 @@ export const InviteEventModal: React.FC<InviteEventModalProps> = ({
                     2
                   </span>
                   <p className="leading-snug">
-                    친구가 앱을 설치해 가입하고 <strong className="text-[#202320]">첫 생물 1종을 기록</strong>하면 나도 친구도 무료 도감 +1칸이 바로 열려요.
+                    친구가 가입 후 <strong className="text-[#202320]">첫 생물 1종 기록</strong> 시 나도 친구도 +1칸 즉시 지급!
                   </p>
                 </div>
               </div>
@@ -335,9 +335,9 @@ export const InviteEventModal: React.FC<InviteEventModalProps> = ({
                 <button
                   type="button"
                   onClick={handleSimulateFriendJoinAndRecord}
-                  className="w-full h-11 rounded-xl bg-[#f4fbdd] hover:bg-[#eaf6c3] border border-[#c4eb43] text-[#202320] text-[13px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  className="w-full min-h-[44px] py-2.5 px-3 rounded-xl bg-[#f4fbdd] hover:bg-[#eaf6c3] border border-[#c4eb43] text-[#202320] text-[13px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
                 >
-                  <Sparkles className="w-4 h-4 text-[#6d8911]" />
+                  <Sparkles className="w-4 h-4 text-[#6d8911] shrink-0" />
                   <span>친구 설치·첫 기록 완료 체험 (+1칸)</span>
                 </button>
               )}
@@ -356,7 +356,7 @@ export const InviteEventModal: React.FC<InviteEventModalProps> = ({
                 </p>
               ) : summary.inviteeBonusPending ? (
                 <p className="text-[13px] text-[#626961] leading-relaxed">
-                  초대 코드(<strong className="text-[#202320] font-mono">{userStats.referredByCode}</strong>)가 등록되어 있어요. 첫 생물 1종을 도감에 기록하면 +1칸이 바로 열려요.
+                  코드(<strong className="text-[#202320] font-mono">{userStats.referredByCode}</strong>) 등록됨 · 첫 생물 1종 기록 시 +1칸 오픈!
                 </p>
               ) : (
                 <div className="space-y-2">

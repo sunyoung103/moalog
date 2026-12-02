@@ -19,9 +19,13 @@ import {
   Play,
   Disc,
   Crosshair,
+  Plus,
+  Layers,
+  ImagePlus,
+  RefreshCw,
 } from 'lucide-react';
 import { Specimen, Observation, UserStats, UserAccount } from '../types';
-import { sounds, getFormattedNow } from '../utils/cutoutHelper';
+import { sounds, getFormattedNow, saveDataUrlToDevice } from '../utils/cutoutHelper';
 import confetti from 'canvas-confetti';
 import { motion, AnimatePresence } from 'motion/react';
 import { SPECIES_ECOLOGY_ENCYCLOPEDIA } from '../data/hotspots';
@@ -29,6 +33,7 @@ import { stripExifFromImageFile } from '../utils/imagePrivacy';
 import { getSpeciesTaxonomyCategoryLabel } from '../utils/speciesNameHelper';
 import {
   getLevelProgress,
+  getLevelFromXp,
   getUnder14DesignFlags,
   NEW_SPECIES_XP_REWARD,
   DAILY_NEW_SPECIES_XP_CAP,
@@ -42,6 +47,7 @@ import {
   ImageQualityReport,
 } from '../utils/imageQuality';
 import { computePhotoGrade } from '../utils/artScore';
+import { EvaluatedBadge } from '../data/badges';
 
 const HexGradeBadge: React.FC<{ grade: string; size?: 'md' | 'sm' }> = ({ grade, size = 'md' }) => {
   const g = (grade || 'B').toUpperCase();
@@ -87,6 +93,9 @@ interface LensViewProps {
   onNavigateToArchive: () => void;
   onOpenPaywall: () => void;
   onOpenInviteEvent?: () => void;
+  recentCaptureBadges?: EvaluatedBadge[];
+  onInspectCaptureBadges?: () => void;
+  onDismissCaptureDone?: () => void;
   isOnboarding?: boolean;
   onOnboardingComplete?: (specimen: Specimen, capturedImage: string) => void;
   onOnboardingBack?: () => void;
@@ -94,191 +103,46 @@ interface LensViewProps {
 
 const ALBUM_STORAGE_KEY = 'moalog_camera_album';
 
-const SCAN_PRESETS = [
-  {
-    name: '노랑코스모스',
-    scientific: 'Cosmos sulphureus',
-    category: 'plants' as const,
-    family: '국화과',
-    genus: '코스모스속',
-    confidence: 98,
-    image: 'https://images.unsplash.com/photo-1508615039623-a25605d2b022?w=800&auto=format&fit=crop&q=80',
-    colorPalette: ['#F97316', '#EAB308', '#4D7C0F', '#14532D'],
-    taxonomyPath: ['식물계', '속씨식물문', '쌍떡잎식물강', '국화목', '국화과', '코스모스속', '노랑코스모스'],
-    traitChips: ['한해살이풀', '주황·노랑 꽃', '깃 모양 잎', '길가·공원'],
-    habitatType: '공원 화단/길가',
-    wikiSummary: '주황색 또는 노란색 꽃잎이 8장 둥글게 피며 가을 길가와 공원 화단을 물들이는 국화과 식물입니다.',
-    wikiUrl: 'https://ko.wikipedia.org/wiki/%EB%85%B8%EB%9E%91%EC%BD%94%EC%8A%A4%EB%AA%A8%EC%8A%A4',
-    seasonalTip: '햇볕이 잘 드는 가을 오후 역광이 아닌 정면 자연광에서 꽃술이 선명히 담깁니다.',
-    locationInfo: {
-      name: '양재천 시민의숲',
-      city: '서울',
-      district: '서초구 양재동',
-      country: '대한민국',
-      environmentType: 'urban_park' as const,
-      x: 54,
-      y: 62,
-    },
-  },
-  {
-    name: '물총새',
-    scientific: 'Alcedo atthis',
-    category: 'birds' as const,
-    family: '물총새과',
-    genus: '물총새속',
-    confidence: 98,
-    image: 'https://images.unsplash.com/photo-1544717305-2782549b5136?w=800&auto=format&fit=crop&q=80',
-    colorPalette: ['#0284C7', '#EA580C', '#0369A1', '#C2410C', '#F8FAFC'],
-    taxonomyPath: ['동물계', '척삭동물문', '조강', '파랑새목', '물총새과', '물총새속', '물총새'],
-    traitChips: ['여름철새', '하천·호수', '약 17cm', '작은 물고기'],
-    habitatType: '하천/호수',
-    wikiSummary: '물총새는 파랑새목 물총새과의 대표 조류입니다. 코발트 블루의 등과 선명한 주황색 배를 지니며, 나뭇가지에 앉아 물속의 작은 물고기를 낚아챕니다.',
-    wikiUrl: 'https://ko.wikipedia.org/wiki/%EB%AC%BC%EC%B4%9D%EC%83%88',
-    seasonalTip: '양재천이나 탄천 여울목 나뭇가지에 앉아 있는 모습을 관찰할 수 있습니다.',
-    locationInfo: {
-      name: '양재천 둔치 수풀',
-      city: '서울',
-      district: '강남구 개포동',
-      country: '대한민국',
-      environmentType: 'nature_wild' as const,
-      x: 52,
-      y: 60,
-    },
-  },
-  {
-    name: '참새',
-    scientific: 'Passer montanus',
-    category: 'birds' as const,
-    family: '참새과',
-    genus: '참새속',
-    confidence: 97,
-    image: 'https://images.unsplash.com/photo-1522926197415-e580a2dfa733?w=800&auto=format&fit=crop&q=80',
-    colorPalette: ['#78350F', '#A16207', '#D4D4D8', '#18181B', '#FEF3C7'],
-    taxonomyPath: ['동물계', '척삭동물문', '조강', '참새목', '참새과', '참새속', '참새'],
-    traitChips: ['도심 대표 텃새', '뺨의 검은 반점', '군집 생활'],
-    habitatType: '도심/골목길',
-    wikiSummary: '인간 생활권과 가장 밀접하게 공존하는 소형 텃새로 흰 뺨에 찍힌 검은 점이 특징입니다.',
-    wikiUrl: 'https://ko.wikipedia.org/wiki/%EC%B0%B8%EC%83%88',
-    seasonalTip: '공원 벤치나 도심 산책로 주변에서 사계절 내내 관찰됩니다.',
-    locationInfo: {
-      name: '서울숲 야외무대',
-      city: '서울',
-      district: '성동구 성수동',
-      country: '대한민국',
-      environmentType: 'urban_alley' as const,
-      x: 35,
-      y: 38,
-    },
-  },
-  {
-    name: '서양민들레',
-    scientific: 'Taraxacum officinale',
-    category: 'plants' as const,
-    family: '국화과',
-    genus: '민들레속',
-    confidence: 99,
-    image: 'https://images.unsplash.com/photo-1558285549-2a06fdfc5547?w=800&auto=format&fit=crop&q=80',
-    colorPalette: ['#E6C229', '#2E7D32', '#7CB342', '#3E2723', '#F9FBE7'],
-    taxonomyPath: ['식물계', '속씨식물문', '쌍떡잎식물강', '국화목', '국화과', '민들레속', '서양민들레'],
-    traitChips: ['쌍떡잎식물', '다년생초본', '노란 두상화'],
-    habitatType: '도심/골목길',
-    wikiSummary: '국화과의 여러해살이풀로 총포편이 뒤로 젖혀져 있는 것이 특징입니다.',
-    wikiUrl: 'https://ko.wikipedia.org/wiki/%EC%84%9C%EC%96%91%EB%AF%BC%EB%93%A4%EB%A0%88',
-    seasonalTip: '봄부터 가을까지 보도블록 틈이나 화단에서 쉽게 찾을 수 있습니다.',
-    locationInfo: {
-      name: '성수동 골목길 보도블록',
-      city: '서울',
-      district: '성동구 성수동',
-      country: '대한민국',
-      environmentType: 'urban_alley' as const,
-      x: 58,
-      y: 52,
-    },
-  },
-  {
-    name: '들꽃 (후보 선택)',
-    scientific: 'Wildflower candidate',
-    category: 'plants' as const,
-    family: '국화과',
-    genus: '코스모스속',
-    confidence: 72,
-    image: 'https://images.unsplash.com/photo-1528183429752-a97d0bf99b5a?w=800&auto=format&fit=crop&q=80',
-    colorPalette: ['#FACC15', '#4D7C0F', '#14532D'],
-    taxonomyPath: ['식물계', '속씨식물문', '쌍떡잎식물강', '국화목', '국화과', '노랑코스모스'],
-    traitChips: ['후보 비교', '꽃잎 관찰'],
-    habitatType: '공원 화단',
-    wikiSummary: '비슷한 꽃 형태를 가진 후보 종 중 알맞은 이름을 선택할 수 있습니다.',
-    wikiUrl: '',
-    seasonalTip: '꽃의 가운데 꽃술과 잎 모양이 함께 보이도록 찍으면 정확도가 높아져요.',
-    locationInfo: {
-      name: '서울숲 초화원',
-      city: '서울',
-      district: '성동구 성수동',
-      country: '대한민국',
-      environmentType: 'urban_park' as const,
-      x: 50,
-      y: 50,
-    },
-  },
-  {
-    name: '제주왕나비',
-    scientific: 'Parantica sita',
-    category: 'insects' as const,
-    family: '네발나비과',
-    genus: '왕나비속',
-    confidence: 52,
-    image: 'https://images.unsplash.com/photo-1559526324-4b87b5e36e44?w=800&auto=format&fit=crop&q=80',
-    colorPalette: ['#0284c7', '#EA580C', '#1e293b'],
-    taxonomyPath: ['동물계', '절지동물문', '곤충강', '나비목', '네발나비과', '제주왕나비'],
-    traitChips: ['장거리 이동 나비', '반투명 날개'],
-    habitatType: '숲길/초지',
-    wikiSummary: '장거리를 이동하는 대형 나비로 날개 맥이 선명하며 꽃꿀을 빨아먹습니다.',
-    wikiUrl: '',
-    seasonalTip: '빛을 등지고 날개 무늬가 선명히 보이도록 가까이 촬영해 주세요.',
-    locationInfo: {
-      name: '양재천 숲길',
-      city: '서울',
-      district: '서초구 양재동',
-      country: '대한민국',
-      environmentType: 'nature_wild' as const,
-      x: 52,
-      y: 54,
-    },
-  },
-  {
-    name: '빈 공간 (피사체 없음)',
-    scientific: 'Empty space',
-    category: 'plants' as const,
-    family: '없음',
-    genus: '없음',
+export interface IdentifiedSpeciesData {
+  name: string;
+  scientific: string;
+  category: Specimen['category'];
+  family: string;
+  genus: string;
+  confidence: number;
+  colorPalette: string[];
+  taxonomyPath: string[];
+  traitChips: string[];
+  habitatType: string;
+  wikiSummary: string;
+  wikiUrl: string;
+  seasonalTip: string;
+}
+
+function createEmptySpeciesData(partial?: Partial<IdentifiedSpeciesData>): IdentifiedSpeciesData {
+  return {
+    name: '',
+    scientific: '',
+    category: 'plants',
+    family: '',
+    genus: '',
     confidence: 0,
-    image: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=800&auto=format&fit=crop&q=80',
-    colorPalette: ['#ffffff'],
-    taxonomyPath: ['없음'],
-    traitChips: ['빈 배경'],
-    habitatType: '없음',
-    wikiSummary: '인식할 피사체가 발견되지 않은 빈 배경입니다.',
+    colorPalette: ['#4D7C0F', '#EAB308', '#14532D'],
+    taxonomyPath: [],
+    traitChips: [],
+    habitatType: '',
+    wikiSummary: '',
     wikiUrl: '',
     seasonalTip: '',
-    locationInfo: {
-      name: '도심 생태구역',
-      city: '서울',
-      district: '성동구 성수동',
-      country: '대한민국',
-      environmentType: 'urban_alley' as const,
-      x: 50,
-      y: 50,
-    },
-  },
-];
-
-type PresetType = (typeof SCAN_PRESETS)[number];
+    ...partial,
+  };
+}
 
 interface CaptureShot {
   id: string;
   imageUrl: string;
   createdAt: number; // epoch ms
-  preset: PresetType;
+  species: IdentifiedSpeciesData;
   isAlbum: boolean;
   isLive: boolean;
   zoomScale: number;
@@ -380,6 +244,9 @@ export const LensView: React.FC<LensViewProps> = ({
   onNavigateToArchive,
   onOpenPaywall,
   onOpenInviteEvent,
+  recentCaptureBadges = [],
+  onInspectCaptureBadges,
+  onDismissCaptureDone,
   isOnboarding = false,
   onOnboardingComplete,
   onOnboardingBack,
@@ -390,22 +257,23 @@ export const LensView: React.FC<LensViewProps> = ({
   const longPressTimerRef = useRef<number | null>(null);
 
   const [hasCameraStream, setHasCameraStream] = useState(false);
-  const [selectedPresetIndex, setSelectedPresetIndex] = useState(0);
-  const [isPresetMenuOpen, setIsPresetMenuOpen] = useState(false);
+  const [cameraRetryTick, setCameraRetryTick] = useState(0);
+  const [captureMode, setCaptureMode] = useState<'instant' | 'batch'>('instant');
 
   // Zoom & gesture
   const [zoomScale, setZoomScale] = useState(1.0);
   const touchStartDistanceRef = useRef<number | null>(null);
   const startZoomScaleRef = useRef<number>(1.0);
 
-  // Camera controls
-  const [isSilentMode] = useState(() => {
+  // Camera controls (reflects Settings soundEnabled + moalog_silent_camera immediately)
+  const isSilentMode = (() => {
+    if (userStats?.soundEnabled === false) return true;
     try {
       return localStorage.getItem('moalog_silent_camera') === 'true';
     } catch {
       return false;
     }
-  });
+  })();
 
   const [flashSetting, setFlashSetting] = useState<'off' | 'auto' | 'on'>(() => {
     try {
@@ -418,7 +286,7 @@ export const LensView: React.FC<LensViewProps> = ({
   const [isLiveMotionEnabled, setIsLiveMotionEnabled] = useState(false);
   const [isShutterFired, setIsShutterFired] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false); // B-07a
-  const [analysisStageText, setAnalysisStageText] = useState<'gen_bio' | 'gemini_retry'>('gen_bio');
+  const [analysisStageText, setAnalysisStageText] = useState<'scanning' | 'deep_scan'>('scanning');
   const [scanningPreviewUrl, setScanningPreviewUrl] = useState<string | null>(null);
   const [customPhotoUrl, setCustomPhotoUrl] = useState<string | null>(null);
 
@@ -445,11 +313,26 @@ export const LensView: React.FC<LensViewProps> = ({
   // B-10 3-step stages
   const [resultStage, setResultStage] = useState<'ready' | 'analyzing' | 'done'>('ready');
   const [registeredSpecimen, setRegisteredSpecimen] = useState<Specimen | null>(null);
+  const [captureResultMeta, setCaptureResultMeta] = useState<{
+    wasNewDiscovery: boolean;
+    gainedXp: number;
+    obsCount: number;
+    leveledUp: boolean;
+  } | null>(null);
   const [xpAnimationState, setXpAnimationState] = useState<{
     beforeExp: number;
     afterExp: number;
     animateToAfter: boolean;
   }>({ beforeExp: 0, afterExp: 0, animateToAfter: false });
+
+  const closeCaptureResultSheet = (resetPhoto = false) => {
+    const wasDone = captureFlow === 'result' && resultStage === 'done';
+    setCaptureFlow(null);
+    if (resetPhoto) setCustomPhotoUrl(null);
+    if (wasDone) {
+      onDismissCaptureDone?.();
+    }
+  };
 
   // Manual species picker
   const [isManualSpeciesPickerOpen, setIsManualSpeciesPickerOpen] = useState(false);
@@ -464,8 +347,8 @@ export const LensView: React.FC<LensViewProps> = ({
   const [reanalysisStatus, setReanalysisStatus] = useState<'idle' | 'reanalyzing' | 'done' | 'failed'>('idle');
   const [lastReanalysisArgs, setLastReanalysisArgs] = useState<{
     croppedUrl: string;
-    hintName: string;
     isAlbum: boolean;
+    existingAlbumId?: string;
     focusCropNote: string;
   } | null>(null);
   const [isTenSlotsCelebrationOpen, setIsTenSlotsCelebrationOpen] = useState(false);
@@ -497,7 +380,6 @@ export const LensView: React.FC<LensViewProps> = ({
   const collectedCount = collectedSpecimens.length;
   const slotSummary = getFreeSlotSummary(userStats, collectedCount);
   const { under14: isUnder14 } = getUnder14DesignFlags(userAccount);
-  const currentPreset = SCAN_PRESETS[selectedPresetIndex];
   const { showShare } = getUnder14DesignFlags(userAccount);
 
   // Sync album to localStorage
@@ -595,7 +477,7 @@ export const LensView: React.FC<LensViewProps> = ({
     return () => {
       if (stream) stream.getTracks().forEach((t) => t.stop());
     };
-  }, []);
+  }, [cameraRetryTick]);
 
   // Combined album items (stored captures + existing collected/pending specimens)
   const combinedAlbumItems = useMemo(() => {
@@ -727,7 +609,6 @@ export const LensView: React.FC<LensViewProps> = ({
   // Viewfinder tap focus
   const handleViewfinderClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (isAnalyzing || captureFlow || isAlbumOpen) return;
-    setIsPresetMenuOpen(false);
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
@@ -770,20 +651,30 @@ export const LensView: React.FC<LensViewProps> = ({
     }
   };
 
-  // Core 2-stage identification pipeline:
-  // Stage 1: Fast primary classification (Gen Bio API when configured + quality check)
-  // Stage 2: Gemini Vision deep re-analysis when image quality is low or Stage 1 is uncertain
+  const upsertAlbumItem = (newItem: StoredAlbumItem) => {
+    setStoredAlbum((prev) => {
+      const exists = prev.some((item) => item.id === newItem.id);
+      if (exists) {
+        return prev.map((item) => (item.id === newItem.id ? { ...item, ...newItem } : item));
+      }
+      return [newItem, ...prev.slice(0, 39)];
+    });
+  };
+
+  // Core Vision identification pipeline (BioCLIP taxonomic classification via Gemini Vision)
   const runIdentificationPipeline = async (
     targetImageUrl: string,
-    hintName: string,
-    fromAlbum = false,
-    presetOverride?: PresetType,
-    options?: { forceGemini?: boolean; isReanalysis?: boolean; focusCropNote?: string }
+    options?: {
+      fromAlbum?: boolean;
+      existingAlbumId?: string;
+      isReanalysis?: boolean;
+      focusCropNote?: string;
+    }
   ) => {
     const focusInfo = lastFocusPercentRef.current;
-    const basePreset = presetOverride || currentPreset;
     const nowMs = Date.now();
-    const isDemoPresetShot = !fromAlbum && !hasCameraStream && !customPhotoUrl && !options?.forceGemini;
+    const shotId = options?.existingAlbumId || `alb-${nowMs}`;
+    const fromAlbum = Boolean(options?.fromAlbum);
     const isReanalysis = Boolean(options?.isReanalysis);
 
     if (isReanalysis) {
@@ -793,12 +684,14 @@ export const LensView: React.FC<LensViewProps> = ({
     }
 
     setScanningPreviewUrl(targetImageUrl);
-    setAnalysisStageText(isReanalysis ? 'gemini_retry' : 'gen_bio');
+    setAnalysisStageText(isReanalysis ? 'deep_scan' : 'scanning');
     setIsAnalyzing(true);
+    setCandidateList([]);
+    setSelectedCandidateIndex(0);
 
     const saveAsOfflineShot = () => {
       const offlineAlbumItem: StoredAlbumItem = {
-        id: `alb-${nowMs}`,
+        id: shotId,
         imageUrl: targetImageUrl,
         createdAt: nowMs,
         speciesName: '미확인',
@@ -810,20 +703,19 @@ export const LensView: React.FC<LensViewProps> = ({
         isLive: isLiveMotionEnabled && isProUser,
         isRegistered: false,
       };
-      if (!fromAlbum) {
-        setStoredAlbum((prev) => [offlineAlbumItem, ...prev.slice(0, 39)]);
-      }
+      upsertAlbumItem(offlineAlbumItem);
       setActiveShot({
-        id: offlineAlbumItem.id,
+        id: shotId,
         imageUrl: targetImageUrl,
         createdAt: nowMs,
-        preset: basePreset,
+        species: createEmptySpeciesData(),
         isAlbum: fromAlbum,
         isLive: offlineAlbumItem.isLive,
         zoomScale,
         focusPoint: { x: focusInfo.x, y: focusInfo.y },
         focusAfMode: focusInfo.isTap ? 'Spot Tap-AF' : 'Auto Multi-AF',
         confidence: 0,
+        isRegistered: false,
       });
       setIsAnalyzing(false);
       setCaptureFlow('offline');
@@ -831,28 +723,7 @@ export const LensView: React.FC<LensViewProps> = ({
 
     // Offline check (B-09)
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setTimeout(saveAsOfflineShot, 650);
-      return;
-    }
-
-    // Fast test preset short-circuits for deterministic QA states (B-08b / B-08 / B-10e)
-    if (isDemoPresetShot && hintName === '빈 공간 (피사체 없음)') {
-      setTimeout(() => {
-        setIsAnalyzing(false);
-        setActiveShot({
-          id: `shot-${nowMs}`,
-          imageUrl: targetImageUrl,
-          createdAt: nowMs,
-          preset: basePreset,
-          isAlbum: fromAlbum,
-          isLive: isLiveMotionEnabled && isProUser,
-          zoomScale,
-          focusPoint: { x: focusInfo.x, y: focusInfo.y },
-          focusAfMode: focusInfo.isTap ? 'Spot Tap-AF' : 'Auto Multi-AF',
-          confidence: 0,
-        });
-        setCaptureFlow('not_found');
-      }, 750);
+      setTimeout(saveAsOfflineShot, 550);
       return;
     }
 
@@ -873,165 +744,55 @@ export const LensView: React.FC<LensViewProps> = ({
       ]);
       qualityReport = assessed;
 
-      // Stage 1: Gen Bio fast classifier
-      let stage1Data: any = null;
-      let stage1Engine = 'gen-bio';
-      let stage1ShouldEscalate = Boolean(options?.forceGemini || qualityReport.isLowQuality);
+      let finalResult: any = null;
+      const stage1Engine = 'bioclip';
+      let stage2Engine = 'bioclip';
       const escalationReasons: string[] = [];
       if (qualityReport.isLowQuality) escalationReasons.push(...qualityReport.issues);
-      if (options?.forceGemini) escalationReasons.push('user_targeted_reanalysis');
 
-      if (!options?.forceGemini) {
-        try {
-          const stage1Res = await fetch('/api/gen-bio-identify', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              imageBase64: encoded?.base64,
-              mimeType: encoded?.mimeType || 'image/jpeg',
-              hint: hintName,
-              isLowQuality: qualityReport.isLowQuality,
-            }),
-          });
-          if (stage1Res.ok) {
-            const s1Json = await stage1Res.json();
-            stage1Engine = s1Json.engine || 'gen-bio';
-            if (s1Json.configured && s1Json.data) {
-              stage1Data = s1Json.data;
-            }
-            if (s1Json.shouldEscalateToGemini) {
-              stage1ShouldEscalate = true;
-              if (s1Json.reason) escalationReasons.push(s1Json.reason);
-            }
-          } else {
-            stage1ShouldEscalate = true;
+      setAnalysisStageText('deep_scan');
+      try {
+        const s2Res = await fetch('/api/identify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            imageBase64: encoded?.base64,
+            photoUrl: encoded?.base64 ? undefined : targetImageUrl,
+            mimeType: encoded?.mimeType || 'image/jpeg',
+            imageQualityIssues: qualityReport.issues,
+            focusCropNote: options?.focusCropNote || '',
+            lat: liveCoords?.lat,
+            lng: liveCoords?.lng,
+            timestamp: new Date().toISOString(),
+            persona: currentPersona || 'general',
+          }),
+        });
+
+        if (s2Res.ok) {
+          const s2Json = await s2Res.json();
+          if (s2Json.success && s2Json.data) {
+            finalResult = s2Json.data;
+            stage2Engine = s2Json.engine || 'bioclip';
           }
-        } catch {
-          stage1ShouldEscalate = true;
-          escalationReasons.push('gen_bio_unreachable');
-        }
-      }
-
-      // If Gen Bio isn't configured yet and user clicked a built-in demo preset (not real photo/camera),
-      // use local encyclopedia matching cleanly as Stage 1 fallback unless Gemini escalation is needed
-      if (!stage1Data && isDemoPresetShot) {
-        const { classifyImageContent } = await import('../utils/imageClassifier');
-        const localMatch = classifyImageContent(targetImageUrl, hintName);
-        if (localMatch.isHuman) {
-          setIsAnalyzing(false);
-          setToastMessage(localMatch.message || '인물 사진은 등록할 수 없어요.');
-          return;
-        }
-        if (localMatch.matchedSpecies) {
-          const conf = basePreset.name === '제주왕나비' ? 52 : localMatch.confidence;
-          stage1Engine = 'local-preset-fast';
-          stage1Data = {
-            isHuman: false,
-            hasOrganism: true,
-            koreanName: localMatch.matchedSpecies.koreanName,
-            scientificName: localMatch.matchedSpecies.scientificName,
-            category: localMatch.matchedSpecies.category,
-            family: localMatch.matchedSpecies.family,
-            genus: (localMatch.matchedSpecies as any).genus || basePreset.genus,
-            confidence: conf,
-            wikiSummary: localMatch.matchedSpecies.keyIdentification,
-            traitChips: localMatch.matchedSpecies.tags,
-            candidates: (localMatch.candidates || []).map((c, idx) => ({
-              koreanName: c.koreanName,
-              scientificName: c.scientificName,
-              category: c.category,
-              family: c.family,
-              keyIdentification: c.keyIdentification,
-              tags: c.tags,
-              confidence: [72, 18, 10][idx] ?? 10,
-            })),
-          };
-          if (conf >= 80 && hintName !== '들꽃 (후보 선택)') {
-            stage1ShouldEscalate = false;
-          } else if (hintName === '들꽃 (후보 선택)' || hintName === '제주왕나비') {
-            // Preserve deterministic B-10e / B-08 showcase for those explicit test presets
-            stage1ShouldEscalate = false;
-          }
-        }
-      }
-
-      if (stage1Data?.isHuman) {
-        setIsAnalyzing(false);
-        setToastMessage('인물 사진은 도감에 등록할 수 없어요.');
-        return;
-      }
-
-      if (stage1Data && typeof stage1Data.confidence === 'number' && stage1Data.confidence < 80) {
-        stage1ShouldEscalate = true;
-        escalationReasons.push('low_confidence_stage1');
-      }
-
-      // Stage 2: Escalate to Gemini Vision when image quality is low or Stage 1 is uncertain
-      let finalResult = stage1Data;
-      let stage2Engine: string | undefined;
-      const escalatedToGemini = Boolean(stage1ShouldEscalate);
-
-      if (escalatedToGemini) {
-        setAnalysisStageText('gemini_retry');
-        try {
-          const s2Res = await fetch('/api/identify', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              imageBase64: encoded?.base64,
-              photoUrl: encoded?.base64 ? undefined : targetImageUrl,
-              mimeType: encoded?.mimeType || 'image/jpeg',
-              hint: hintName,
-              stage1Guess: stage1Data
-                ? {
-                    koreanName: stage1Data.koreanName,
-                    scientificName: stage1Data.scientificName,
-                    confidence: stage1Data.confidence,
-                  }
-                : undefined,
-              imageQualityIssues: qualityReport.issues,
-              focusCropNote: options?.focusCropNote || '',
-              lat: liveCoords?.lat,
-              lng: liveCoords?.lng,
-              timestamp: new Date().toISOString(),
-              persona: currentPersona || 'general',
-            }),
-          });
-
-          if (s2Res.ok) {
-            const s2Json = await s2Res.json();
-            if (s2Json.success && s2Json.data) {
-              finalResult = s2Json.data;
-              stage2Engine = s2Json.engine || 'gemini-2.5-flash';
-            }
-          } else {
-            const errBody = await s2Res.json().catch(() => ({}));
-            if (isReanalysis) {
-              setIsAnalyzing(false);
-              setReanalysisStatus('failed');
-              setCaptureFlow('reanalysis_failed');
-              return;
-            }
-            if (!finalResult) {
-              if (s2Res.status === 503 || errBody?.errorCode === 'GEMINI_NOT_CONFIGURED') {
-                setToastMessage('Gemini API 키 연결을 확인한 뒤 다시 시도해 주세요.');
-              }
-              saveAsOfflineShot();
-              return;
-            }
-          }
-        } catch {
+        } else {
           if (isReanalysis) {
             setIsAnalyzing(false);
             setReanalysisStatus('failed');
             setCaptureFlow('reanalysis_failed');
             return;
           }
-          if (!finalResult) {
-            saveAsOfflineShot();
-            return;
-          }
+          saveAsOfflineShot();
+          return;
         }
+      } catch {
+        if (isReanalysis) {
+          setIsAnalyzing(false);
+          setReanalysisStatus('failed');
+          setCaptureFlow('reanalysis_failed');
+          return;
+        }
+        saveAsOfflineShot();
+        return;
       }
 
       setIsAnalyzing(false);
@@ -1060,11 +821,24 @@ export const LensView: React.FC<LensViewProps> = ({
 
       // B-08b: Empty space or recognition failed
       if (!hasOrganism || !finalResult.koreanName || finalConf < 35) {
-        setActiveShot({
-          id: `shot-${nowMs}`,
+        upsertAlbumItem({
+          id: shotId,
           imageUrl: targetImageUrl,
           createdAt: nowMs,
-          preset: basePreset,
+          speciesName: '미확인',
+          scientificName: '',
+          category: 'plants',
+          family: '',
+          genus: '',
+          confidence: finalConf,
+          isLive: isLiveMotionEnabled && isProUser,
+          isRegistered: false,
+        });
+        setActiveShot({
+          id: shotId,
+          imageUrl: targetImageUrl,
+          createdAt: nowMs,
+          species: createEmptySpeciesData({ confidence: finalConf }),
           isAlbum: fromAlbum,
           isLive: isLiveMotionEnabled && isProUser,
           zoomScale,
@@ -1074,49 +848,42 @@ export const LensView: React.FC<LensViewProps> = ({
           identificationMeta: {
             stage1Engine,
             stage2Engine,
-            escalatedToGemini,
+            escalatedToGemini: true,
             escalationReasons,
             imageQualityScore: qualityReport.qualityScore,
           },
+          isRegistered: false,
         });
         setCaptureFlow('not_found');
         return;
       }
 
       const finalName = finalResult.koreanName;
-      const finalSci = finalResult.scientificName || basePreset.scientific;
-      const finalCat = (finalResult.category || basePreset.category || 'plants') as Specimen['category'];
-      const finalFamily = finalResult.family || basePreset.family || '자연생물과';
-      const finalGenus = finalResult.genus || basePreset.genus || finalSci.split(' ')[0] || '';
+      const finalSci = finalResult.scientificName || '';
+      const finalCat = (finalResult.category || 'plants') as Specimen['category'];
+      const finalFamily = finalResult.family || '';
+      const finalGenus = finalResult.genus || (finalSci ? finalSci.split(' ')[0] : '');
 
-      const updatedPreset: PresetType = {
-        ...basePreset,
+      const identifiedSpecies = createEmptySpeciesData({
         name: finalName,
         scientific: finalSci,
-        category: finalCat as any,
+        category: finalCat,
         family: finalFamily,
         genus: finalGenus,
         confidence: finalConf,
-        taxonomyPath:
-          Array.isArray(finalResult.taxonomyPath) && finalResult.taxonomyPath.length > 0
-            ? finalResult.taxonomyPath
-            : basePreset.taxonomyPath,
-        traitChips:
-          Array.isArray(finalResult.traitChips) && finalResult.traitChips.length > 0
-            ? finalResult.traitChips
-            : basePreset.traitChips,
-        habitatType: finalResult.habitatType || basePreset.habitatType,
-        wikiSummary: finalResult.wikiSummary || basePreset.wikiSummary,
-        wikiUrl: finalResult.wikiUrl || basePreset.wikiUrl,
-        seasonalTip: finalResult.seasonalTip || basePreset.seasonalTip,
-      };
+        taxonomyPath: Array.isArray(finalResult.taxonomyPath) ? finalResult.taxonomyPath : [],
+        traitChips: Array.isArray(finalResult.traitChips) ? finalResult.traitChips : [],
+        habitatType: finalResult.habitatType || '',
+        wikiSummary: finalResult.wikiSummary || '',
+        wikiUrl: finalResult.wikiUrl || '',
+        seasonalTip: finalResult.seasonalTip || '',
+      });
 
-      const shotId = `alb-${nowMs}`;
       const shotObj: CaptureShot = {
         id: shotId,
         imageUrl: targetImageUrl,
         createdAt: nowMs,
-        preset: updatedPreset,
+        species: identifiedSpecies,
         isAlbum: fromAlbum,
         isLive: isLiveMotionEnabled && isProUser,
         zoomScale,
@@ -1126,65 +893,67 @@ export const LensView: React.FC<LensViewProps> = ({
         identificationMeta: {
           stage1Engine,
           stage2Engine,
-          escalatedToGemini,
+          escalatedToGemini: true,
           escalationReasons,
           imageQualityScore: qualityReport.qualityScore,
         },
         isRegistered: false,
       };
 
-      if (!fromAlbum) {
-        setStoredAlbum((prev) => [
-          {
-            id: shotId,
-            imageUrl: targetImageUrl,
-            createdAt: nowMs,
-            speciesName: finalName,
-            scientificName: finalSci,
-            category: finalCat,
-            family: finalFamily,
-            genus: finalGenus,
-            confidence: finalConf,
-            isLive: shotObj.isLive,
-            isRegistered: false,
-          },
-          ...prev.slice(0, 39),
-        ]);
-      }
+      upsertAlbumItem({
+        id: shotId,
+        imageUrl: targetImageUrl,
+        createdAt: nowMs,
+        speciesName: finalName,
+        scientificName: finalSci,
+        category: finalCat,
+        family: finalFamily,
+        genus: finalGenus,
+        confidence: finalConf,
+        isLive: shotObj.isLive,
+        isRegistered: false,
+      });
+
+      const apiCandidates = Array.isArray(finalResult.candidates) ? finalResult.candidates : [];
+      const parsedCandidates: CandidateOption[] = apiCandidates
+        .filter((c: any) => c && c.koreanName)
+        .slice(0, 3)
+        .map((c: any, idx: number) => ({
+          koreanName: c.koreanName,
+          scientificName: c.scientificName || '',
+          category: (c.category || finalCat) as Specimen['category'],
+          family: c.family || finalFamily || '',
+          genus: c.genus || '',
+          keyIdentification: c.keyIdentification || '',
+          tags: Array.isArray(c.tags) ? c.tags : [],
+          percent:
+            typeof c.confidence === 'number' && c.confidence > 0
+              ? Math.round(c.confidence)
+              : idx === 0
+              ? Math.max(finalConf, 55)
+              : Math.max(10, Math.round((100 - finalConf) / Math.max(1, apiCandidates.length - 1))),
+        }));
+      setCandidateList(parsedCandidates);
+      setSelectedCandidateIndex(0);
 
       setActiveShot(shotObj);
 
-      // B-08: Very low confidence (< 60%) -> Confirm screen
+      // B-08: Very low confidence (< 60%) -> Confirm or re-crop
       if (finalConf < 60) {
         setCaptureFlow('low_confidence');
         return;
       }
 
-      // B-10e: Medium confidence (60..79%) with multiple candidates
-      if (finalConf < 80 || hintName === '들꽃 (후보 선택)') {
-        const apiCandidates = Array.isArray(finalResult.candidates) ? finalResult.candidates : [];
-        const fallbackPool = SPECIES_ECOLOGY_ENCYCLOPEDIA.filter((e) => e.category === finalCat).slice(0, 3);
-        const rawPool = apiCandidates.length >= 2 ? apiCandidates : fallbackPool;
-        const weights = [72, 18, 10];
-        setCandidateList(
-          rawPool.slice(0, 3).map((c: any, idx: number) => ({
-            koreanName: c.koreanName,
-            scientificName: c.scientificName || '',
-            category: (c.category || finalCat) as Specimen['category'],
-            family: c.family || finalFamily || '국화과',
-            keyIdentification: c.keyIdentification,
-            tags: c.tags,
-            percent: typeof c.confidence === 'number' && c.confidence > 0 ? c.confidence : (weights[idx] ?? 10),
-          }))
-        );
-        setSelectedCandidateIndex(0);
+      // B-10e: Medium confidence (60..79%) with multiple candidates -> Compare candidates
+      if (finalConf < 80 && parsedCandidates.length >= 2) {
         setCaptureFlow('candidates');
         return;
       }
 
-      // B-10: High confidence ready screen
+      // B-10: Verification & ready-to-register sheet
       setResultStage('ready');
       setRegisteredSpecimen(null);
+      setCaptureResultMeta(null);
       setCaptureFlow('result');
     } catch {
       if (isReanalysis) {
@@ -1197,38 +966,102 @@ export const LensView: React.FC<LensViewProps> = ({
     }
   };
 
-  // Shutter trigger (B-01 -> B-07a)
+  // Shutter trigger (B-01 -> immediate verify OR quick batch save)
   const handleShutterClick = () => {
+    const liveFrame = !customPhotoUrl ? captureLiveVideoFrame() : null;
+    const imgUrl = customPhotoUrl || liveFrame;
+
+    // If no live camera stream and no selected photo yet, open photo picker cleanly
+    if (!imgUrl) {
+      fileInputRef.current?.click();
+      return;
+    }
+
     const shouldFlash = flashSetting === 'on' || flashSetting === 'auto';
     if (!isSilentMode) sounds.playShutter();
+    else sounds.triggerHaptic(40);
     setIsShutterFired(true);
     setTimeout(() => setIsShutterFired(false), shouldFlash ? 240 : 120);
 
-    const liveFrame = !customPhotoUrl ? captureLiveVideoFrame() : null;
-    const imgUrl = customPhotoUrl || liveFrame || currentPreset.image;
-    const hintLabel = customPhotoUrl || liveFrame ? '촬영 사진' : currentPreset.name;
-    runIdentificationPipeline(imgUrl, hintLabel, false);
+    // If live camera capture and user enabled saving to device album
+    if (!customPhotoUrl && userStats?.saveCapturedPhotosToDevice) {
+      saveDataUrlToDevice(imgUrl, `moalog-capture-${Date.now()}.jpg`);
+    }
+
+    if (captureMode === 'batch') {
+      const nowMs = Date.now();
+      const newItem: StoredAlbumItem = {
+        id: `alb-${nowMs}`,
+        imageUrl: imgUrl,
+        createdAt: nowMs,
+        speciesName: '미확인',
+        scientificName: '',
+        category: 'plants',
+        family: '',
+        genus: '',
+        confidence: 0,
+        isLive: isLiveMotionEnabled && isProUser,
+        isRegistered: false,
+      };
+      upsertAlbumItem(newItem);
+      setCustomPhotoUrl(null);
+      setToastMessage(`촬영 앨범에 담았어요 · 등록 전 ${unregisteredAlbumCount + 1}장`);
+      return;
+    }
+
+    runIdentificationPipeline(imgUrl, { fromAlbum: Boolean(customPhotoUrl) });
   };
 
-  // File upload handler (safe EXIF strip + run scan)
+  // File upload handler (supports single or multi-select batch upload + EXIF strip)
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const files: File[] = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = '';
-    if (!file) return;
+    if (files.length === 0) return;
 
-    if (file.lastModified) {
-      const d = new Date(file.lastModified);
+    const firstFile = files[0];
+    if (firstFile.lastModified) {
+      const d = new Date(firstFile.lastModified);
       setUploadDate(`${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`);
       setUploadTime(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`);
     }
 
     try {
-      const cleanUrl = await stripExifFromImageFile(file);
+      const isOptimizedQuality = userStats?.photoQuality === 'optimized';
+      const maxDim = isOptimizedQuality ? 1024 : 1600;
+      const jpegQ = isOptimizedQuality ? 0.78 : 0.9;
+      const cleanUrls = await Promise.all(files.map((file) => stripExifFromImageFile(file, maxDim, jpegQ)));
+
+      // Multi-file upload or batch mode: store all photos cleanly to album so user can review one-by-one
+      if (cleanUrls.length > 1 || captureMode === 'batch') {
+        const baseTs = Date.now();
+        cleanUrls.forEach((url, idx) => {
+          upsertAlbumItem({
+            id: `alb-${baseTs + idx}`,
+            imageUrl: url,
+            createdAt: baseTs + idx,
+            speciesName: '미확인',
+            scientificName: '',
+            category: 'plants',
+            family: '',
+            genus: '',
+            confidence: 0,
+            isLive: isLiveMotionEnabled && isProUser,
+            isRegistered: false,
+          });
+        });
+        setToastMessage(`${cleanUrls.length}장을 앨범에 담았어요 · 눌러서 바로 등록하세요`);
+        if (cleanUrls.length > 1) {
+          setAlbumFilter('unregistered');
+          setIsAlbumOpen(true);
+        }
+        return;
+      }
+
+      const cleanUrl = cleanUrls[0];
       setCustomPhotoUrl(cleanUrl);
       setIsAlbumOpen(false);
       setCaptureFlow(null);
-      const hintFromFile = file.name.replace(/\.[^.]+$/, '');
-      runIdentificationPipeline(cleanUrl, hintFromFile || '촬영 사진', true);
+      runIdentificationPipeline(cleanUrl, { fromAlbum: true });
     } catch {
       setToastMessage('사진을 불러오지 못했어요.');
     }
@@ -1238,12 +1071,12 @@ export const LensView: React.FC<LensViewProps> = ({
   const handleRegisterSpecimenFromResult = async () => {
     if (!activeShot) return;
 
-    const aiData = activeShot.preset;
+    const aiData = activeShot.species;
     const displayName = aiData.name || '자연 생물';
-    const displayScientific = aiData.scientific || 'Species';
-    const displayCategory = aiData.category || 'birds';
-    const displayFamily = aiData.family || '미분류과';
-    const displayGenus = aiData.genus || displayScientific.split(' ')[0] || '미분류속';
+    const displayScientific = aiData.scientific || '';
+    const displayCategory = aiData.category || 'plants';
+    const displayFamily = aiData.family || '자연생물과';
+    const displayGenus = aiData.genus || (displayScientific ? displayScientific.split(' ')[0] : '');
 
     const existingMatch = existingSpecimens.find(
       (s) => s.koreanName && (s.koreanName === displayName || s.koreanName.includes(displayName))
@@ -1470,13 +1303,25 @@ export const LensView: React.FC<LensViewProps> = ({
     }
 
     onCollectSpecimen(specimenToSave, newObs, { suppressAttendanceModal: true });
+    const beforeLvl = getLevelFromXp(prevExp);
+    const afterLvl = getLevelFromXp(nextExp);
+    setCaptureResultMeta({
+      wasNewDiscovery: isNewDiscovery,
+      gainedXp,
+      obsCount: specimenToSave.observations?.length || 1,
+      leveledUp: afterLvl > beforeLvl,
+    });
     setRegisteredSpecimen(specimenToSave);
     setXpAnimationState({ beforeExp: prevExp, afterExp: nextExp, animateToAfter: false });
     setResultStage('done');
     sounds.playChime();
-    if (finalGrade === 'S') {
+    if (finalGrade === 'S' || finalGrade === 'A' || isNewDiscovery) {
       try {
-        confetti({ particleCount: 36, spread: 58, origin: { y: 0.7 } });
+        confetti({
+          particleCount: finalGrade === 'S' ? 48 : 30,
+          spread: finalGrade === 'S' ? 68 : 54,
+          origin: { y: 0.68 },
+        });
       } catch {}
     }
 
@@ -1498,7 +1343,7 @@ export const LensView: React.FC<LensViewProps> = ({
   // Share capture card
   const handleShareResult = async () => {
     const targetSp = registeredSpecimen;
-    const name = targetSp?.koreanName || activeShot?.preset.name || '자연 생물';
+    const name = targetSp?.koreanName || activeShot?.species.name || '자연 생물';
     const text = `[모아로그] '${name}' 생물을 도감에 기록했어요!`;
     const url = window.location.href;
     if (navigator.share) {
@@ -1516,22 +1361,40 @@ export const LensView: React.FC<LensViewProps> = ({
   };
 
   // Apply candidate choice (B-10e -> B-10 'ready')
-  const handleConfirmCandidate = () => {
+  const handleConfirmCandidate = (candidateIdx?: number) => {
     if (!activeShot || candidateList.length === 0) return;
-    const chosen = candidateList[selectedCandidateIndex] || candidateList[0];
+    const idx = typeof candidateIdx === 'number' ? candidateIdx : selectedCandidateIndex;
+    const chosen = candidateList[idx] || candidateList[0];
+    setSelectedCandidateIndex(idx);
     setActiveShot({
       ...activeShot,
-      confidence: 92,
-      preset: {
-        ...activeShot.preset,
+      confidence: chosen.percent || activeShot.confidence,
+      species: {
+        ...activeShot.species,
         name: chosen.koreanName,
         scientific: chosen.scientificName,
-        category: chosen.category as any,
+        category: chosen.category,
         family: chosen.family,
-        wikiSummary: chosen.keyIdentification || activeShot.preset.wikiSummary,
-        traitChips: chosen.tags || activeShot.preset.traitChips,
+        genus: chosen.genus || activeShot.species.genus,
+        wikiSummary: chosen.keyIdentification || activeShot.species.wikiSummary,
+        traitChips: chosen.tags && chosen.tags.length > 0 ? chosen.tags : activeShot.species.traitChips,
       },
     });
+    setStoredAlbum((prev) =>
+      prev.map((a) =>
+        a.id === activeShot.id
+          ? {
+              ...a,
+              speciesName: chosen.koreanName,
+              scientificName: chosen.scientificName,
+              category: chosen.category,
+              family: chosen.family,
+              genus: chosen.genus || a.genus,
+              confidence: chosen.percent || a.confidence,
+            }
+          : a
+      )
+    );
     setResultStage('ready');
     setRegisteredSpecimen(null);
     setCaptureFlow('result');
@@ -1552,34 +1415,33 @@ export const LensView: React.FC<LensViewProps> = ({
       return;
     }
 
-    // Unregistered photo -> open B-10 'ready' (or B-08b if unknown)
-    const matchedPreset: PresetType = {
-      ...SCAN_PRESETS[0],
-      name: item.speciesName || '자연 생물',
-      scientific: item.scientificName || 'Species',
-      category: (item.category as any) || 'plants',
-      family: item.family || '미분류과',
+    // Unregistered photo -> identify if unknown, otherwise open verification sheet
+    const matchedSpecies = createEmptySpeciesData({
+      name: item.speciesName && item.speciesName !== '미확인' ? item.speciesName : '',
+      scientific: item.scientificName || '',
+      category: item.category || 'plants',
+      family: item.family || '',
       genus: item.genus || '',
-      confidence: item.confidence || 92,
-      image: item.imageUrl,
-    };
+      confidence: item.confidence || 0,
+    });
     setActiveShot({
       id: item.id,
       imageUrl: item.imageUrl,
       createdAt: item.createdAt,
-      preset: matchedPreset,
+      species: matchedSpecies,
       isAlbum: true,
       isLive: item.isLive,
       zoomScale: 1.0,
       focusPoint: { x: 50, y: 50 },
       focusAfMode: 'Auto Multi-AF',
-      confidence: item.confidence || 92,
+      confidence: item.confidence || 0,
       isRegistered: false,
     });
+    setCandidateList([]);
     setIsAlbumOpen(false);
 
     if (!item.speciesName || item.speciesName === '미확인') {
-      runIdentificationPipeline(item.imageUrl, item.speciesName || '들꽃', true);
+      runIdentificationPipeline(item.imageUrl, { fromAlbum: true, existingAlbumId: item.id });
     } else {
       setResultStage('ready');
       setRegisteredSpecimen(null);
@@ -1608,11 +1470,12 @@ export const LensView: React.FC<LensViewProps> = ({
       onTouchEnd={handleTouchEnd}
       className={`relative w-full ${isOnboarding ? 'h-full' : 'h-[100dvh]'} bg-black text-white overflow-hidden select-none`}
     >
-      {/* Hidden file picker */}
+      {/* Hidden file picker (supports single or batch upload) */}
       <input
         ref={fileInputRef}
         type="file"
         accept="image/*"
+        multiple
         className="hidden"
         onChange={handleFileUpload}
       />
@@ -1635,7 +1498,7 @@ export const LensView: React.FC<LensViewProps> = ({
       {/* ========================================================
           B-01 LIVE VIEWFINDER BACKGROUND
           ======================================================== */}
-      <div className="absolute inset-0 z-0 overflow-hidden bg-black">
+      <div className="absolute inset-0 z-0 overflow-hidden bg-[#121512]">
         {hasCameraStream ? (
           <video
             ref={videoRef}
@@ -1645,20 +1508,66 @@ export const LensView: React.FC<LensViewProps> = ({
             className="w-full h-full object-cover transition-transform duration-100 ease-out origin-center"
             style={{ transform: `scale(${zoomScale})` }}
           />
-        ) : (
+        ) : customPhotoUrl ? (
           <img
-            src={customPhotoUrl || currentPreset.image}
-            alt={currentPreset.name}
+            src={customPhotoUrl}
+            alt="선택된 생물 사진"
             className="w-full h-full object-cover transition-transform duration-100 ease-out origin-center"
             style={{ transform: `scale(${zoomScale})` }}
           />
+        ) : (
+          <div className="w-full h-full relative flex flex-col items-center justify-center px-6 text-center bg-[radial-gradient(circle_at_50%_42%,#242c22_0%,#141814_58%,#0b0d0b_100%)]">
+            <div
+              onClick={(e) => {
+                e.stopPropagation();
+                fileInputRef.current?.click();
+              }}
+              className="relative z-20 max-w-[272px] w-full rounded-[28px] bg-white/[0.06] border border-white/15 backdrop-blur-md p-6 space-y-4 cursor-pointer hover:bg-white/[0.09] transition-colors"
+            >
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-[#c4eb43]/15 border border-[#c4eb43]/40 flex items-center justify-center">
+                <ImagePlus className="w-7 h-7 text-[#c4eb43]" />
+              </div>
+              <div className="space-y-1.5">
+                <p className="text-[16px] font-bold text-white tracking-tight">
+                  자연 사진을 올려 보세요
+                </p>
+                <p className="text-[12px] text-white/65 leading-relaxed">
+                  사진 한 장이면 이름부터 도감 카드까지 바로 완성돼요
+                </p>
+              </div>
+              <div className="pt-1 space-y-2">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    fileInputRef.current?.click();
+                  }}
+                  className="w-full h-11 rounded-xl bg-[#c4eb43] hover:bg-[#b8e22e] text-[#141814] font-bold text-[13px] flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>사진 올리기</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCameraRetryTick((n) => n + 1);
+                  }}
+                  className="w-full h-9 rounded-xl bg-white/10 hover:bg-white/15 text-white/80 font-semibold text-[12px] flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>카메라 재연결</span>
+                </button>
+              </div>
+            </div>
+          </div>
         )}
         <div className="absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-black/75 via-black/30 to-transparent pointer-events-none" />
-        <div className="absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/85 via-black/45 to-transparent pointer-events-none" />
+        <div className="absolute inset-x-0 bottom-0 h-48 bg-gradient-to-t from-black/90 via-black/50 to-transparent pointer-events-none" />
       </div>
 
-      {/* Subtle Corner Viewfinder Brackets */}
-      {!isAnalyzing && (
+      {/* Subtle Corner Viewfinder Brackets (shown when live camera or selected photo is active) */}
+      {!isAnalyzing && (hasCameraStream || customPhotoUrl) && (
         <div className="absolute inset-0 z-10 pointer-events-none flex items-center justify-center">
           <div className="relative w-[76vw] max-w-[300px] aspect-[4/4.3]">
             <div className="absolute top-0 left-0 w-4 h-4 border-t-2 border-l-2 border-white/40 rounded-tl-xs" />
@@ -1685,7 +1594,7 @@ export const LensView: React.FC<LensViewProps> = ({
       )}
 
       {/* ========================================================
-          B-01 TOP CONTROLS (X left, Live + Flash right, optional Live pill)
+          B-01 TOP CONTROLS (X left, status pill, Live + Flash right)
           ======================================================== */}
       {!isAnalyzing && (
         <div className="absolute top-0 left-0 right-0 z-30 px-4 pt-3.5 pointer-events-none">
@@ -1704,45 +1613,18 @@ export const LensView: React.FC<LensViewProps> = ({
                 <X className="w-5 h-5 text-white" />
               </button>
 
-              {/* Discreet test sample switch ONLY when camera hardware isn't active */}
-              {!hasCameraStream && (
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setIsPresetMenuOpen((prev) => !prev);
-                    }}
-                    className="h-8 px-2.5 rounded-full bg-black/45 text-white/80 text-[11px] font-medium flex items-center gap-1 backdrop-blur-md cursor-pointer"
-                  >
-                    <span>{customPhotoUrl ? '내 사진' : currentPreset.name}</span>
-                    <ChevronDown className="w-3 h-3 opacity-75" />
-                  </button>
-                  {isPresetMenuOpen && (
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      className="absolute left-0 top-10 w-44 rounded-2xl bg-white text-[#202320] shadow-2xl border border-[#e6e9e5] py-1.5 z-50 overflow-hidden"
-                    >
-                      {SCAN_PRESETS.map((p, idx) => (
-                        <button
-                          key={p.name}
-                          type="button"
-                          onClick={() => {
-                            setSelectedPresetIndex(idx);
-                            setCustomPhotoUrl(null);
-                            setIsPresetMenuOpen(false);
-                          }}
-                          className={`w-full px-3.5 py-2 text-left text-xs flex items-center justify-between hover:bg-[#f4f5f4] cursor-pointer ${
-                            selectedPresetIndex === idx && !customPhotoUrl ? 'font-bold text-black' : 'text-[#626961]'
-                          }`}
-                        >
-                          <span>{p.name}</span>
-                          {selectedPresetIndex === idx && !customPhotoUrl && <Check className="w-3.5 h-3.5" />}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
+              {customPhotoUrl && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCustomPhotoUrl(null);
+                  }}
+                  className="h-8 px-3 rounded-full bg-black/55 hover:bg-black/75 text-white/90 text-[11px] font-semibold flex items-center gap-1 backdrop-blur-md cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>사진 비우기</span>
+                </button>
               )}
             </div>
 
@@ -1805,36 +1687,71 @@ export const LensView: React.FC<LensViewProps> = ({
       )}
 
       {/* ========================================================
-          B-01 BOTTOM CONTROLS (Zoom pills + Upload / Shutter / Album)
+          B-01 BOTTOM CONTROLS (Mode toggle + Zoom pills + Upload / Shutter / Album)
           ======================================================== */}
       {!isAnalyzing && (
-        <div className="absolute bottom-8 left-0 right-0 z-20 px-4 flex flex-col items-center pointer-events-none">
-          {/* Zoom Strip: 0.5x 1x 3x 5x */}
-          <div className="flex items-center gap-2 bg-black/45 backdrop-blur-md px-2 py-1 rounded-full mb-5 pointer-events-auto">
-            {[
-              { label: '0.5x', val: 0.7 },
-              { label: '1x', val: 1.0 },
-              { label: '3x', val: 3.0 },
-              { label: '5x', val: 5.0 },
-            ].map((z) => {
-              const isActive = Math.abs(zoomScale - z.val) < 0.25;
-              return (
-                <button
-                  key={z.label}
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setZoomScale(z.val);
-                  }}
-                  className={`px-3 h-7 rounded-full text-[12px] font-bold tabular-nums transition-all cursor-pointer ${
-                    isActive ? 'bg-white text-black' : 'text-white/80 hover:text-white'
-                  }`}
-                >
-                  {z.label}
-                </button>
-              );
-            })}
+        <div className="absolute bottom-7 left-0 right-0 z-20 px-4 flex flex-col items-center pointer-events-none">
+          {/* Capture Flow Mode Switch: 바로 확인 vs 연속 촬영 */}
+          <div className="flex items-center gap-1 bg-black/55 backdrop-blur-md p-1 rounded-full border border-white/10 mb-3 pointer-events-auto">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setCaptureMode('instant');
+              }}
+              className={`px-3.5 h-7 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${
+                captureMode === 'instant'
+                  ? 'bg-[#c4eb43] text-[#141814]'
+                  : 'text-white/75 hover:text-white'
+              }`}
+            >
+              바로 확인
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setCaptureMode('batch');
+              }}
+              className={`px-3.5 h-7 rounded-full text-[11px] font-bold transition-colors flex items-center gap-1 cursor-pointer ${
+                captureMode === 'batch'
+                  ? 'bg-[#c4eb43] text-[#141814]'
+                  : 'text-white/75 hover:text-white'
+              }`}
+            >
+              <Layers className="w-3 h-3" />
+              <span>연속 촬영</span>
+            </button>
           </div>
+
+          {/* Zoom Strip: 0.5x 1x 3x 5x (shown when live stream or photo active) */}
+          {(hasCameraStream || customPhotoUrl) && (
+            <div className="flex items-center gap-2 bg-black/45 backdrop-blur-md px-2 py-1 rounded-full mb-4 pointer-events-auto">
+              {[
+                { label: '0.5x', val: 0.7 },
+                { label: '1x', val: 1.0 },
+                { label: '3x', val: 3.0 },
+                { label: '5x', val: 5.0 },
+              ].map((z) => {
+                const isActive = Math.abs(zoomScale - z.val) < 0.25;
+                return (
+                  <button
+                    key={z.label}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setZoomScale(z.val);
+                    }}
+                    className={`px-3 h-7 rounded-full text-[12px] font-bold tabular-nums transition-all cursor-pointer ${
+                      isActive ? 'bg-white text-black' : 'text-white/80 hover:text-white'
+                    }`}
+                  >
+                    {z.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* Action Row */}
           <div className="w-full max-w-sm flex items-center justify-between px-4 pointer-events-auto">
@@ -1844,7 +1761,7 @@ export const LensView: React.FC<LensViewProps> = ({
                 e.stopPropagation();
                 fileInputRef.current?.click();
               }}
-              className="w-11 h-11 rounded-xl bg-white/10 hover:bg-white/20 backdrop-blur-md flex items-center justify-center cursor-pointer active:scale-95"
+              className="w-11 h-11 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-md flex items-center justify-center cursor-pointer active:scale-95"
               aria-label="앨범에서 사진 올리기"
             >
               <Upload className="w-5 h-5 text-white" />
@@ -1858,10 +1775,20 @@ export const LensView: React.FC<LensViewProps> = ({
                 e.stopPropagation();
                 handleShutterClick();
               }}
-              className="w-[74px] h-[74px] rounded-full border-[3px] border-white p-1 flex items-center justify-center cursor-pointer"
-              aria-label="생물 촬영"
+              className={`w-[74px] h-[74px] rounded-full border-[3px] p-1 flex items-center justify-center cursor-pointer ${
+                captureMode === 'batch' ? 'border-[#c4eb43]' : 'border-white'
+              }`}
+              aria-label={captureMode === 'batch' ? '연속 촬영하여 앨범에 담기' : '생물 촬영 및 식별'}
             >
-              <div className="w-full h-full rounded-full bg-white" />
+              <div
+                className={`w-full h-full rounded-full flex items-center justify-center ${
+                  captureMode === 'batch' ? 'bg-[#c4eb43]' : 'bg-white'
+                }`}
+              >
+                {captureMode === 'batch' && (
+                  <Plus className="w-6 h-6 text-[#141814] stroke-[2.75]" />
+                )}
+              </div>
             </motion.button>
 
             <button
@@ -1870,15 +1797,23 @@ export const LensView: React.FC<LensViewProps> = ({
                 e.stopPropagation();
                 setIsAlbumSelectMode(false);
                 setSelectedAlbumIds([]);
+                if (unregisteredAlbumCount > 0) setAlbumFilter('unregistered');
                 setIsAlbumOpen(true);
               }}
-              className="w-11 h-11 rounded-xl bg-[#f4f5f4] border border-white/25 overflow-hidden active:scale-95 transition-transform cursor-pointer flex items-center justify-center"
+              className="relative w-11 h-11 rounded-xl bg-[#f4f5f4] border border-white/25 overflow-visible active:scale-95 transition-transform cursor-pointer flex items-center justify-center"
               aria-label="모아로그 촬영 앨범 열기"
             >
-              {latestThumbUrl ? (
-                <img src={latestThumbUrl} alt="최근 촬영" className="w-full h-full object-cover" />
-              ) : (
-                <Camera className="w-5 h-5 text-[#8c948a]" />
+              <div className="w-full h-full rounded-xl overflow-hidden flex items-center justify-center">
+                {latestThumbUrl ? (
+                  <img src={latestThumbUrl} alt="최근 촬영" className="w-full h-full object-cover" />
+                ) : (
+                  <Camera className="w-5 h-5 text-[#8c948a]" />
+                )}
+              </div>
+              {unregisteredAlbumCount > 0 && (
+                <span className="absolute -top-2 -right-2 px-1.5 h-5 min-w-[20px] rounded-full bg-[#c4eb43] text-[#141814] border border-black/20 text-[10px] font-extrabold flex items-center justify-center shadow-md tabular-nums whitespace-nowrap">
+                  {unregisteredAlbumCount}
+                </span>
               )}
             </button>
           </div>
@@ -1908,11 +1843,13 @@ export const LensView: React.FC<LensViewProps> = ({
             </div>
 
             <div className="relative flex-1 flex items-center justify-center overflow-hidden">
-              <img
-                src={scanningPreviewUrl || customPhotoUrl || currentPreset.image}
-                alt="스캔 대상"
-                className="w-full h-[68vh] object-cover"
-              />
+              {(scanningPreviewUrl || customPhotoUrl) && (
+                <img
+                  src={scanningPreviewUrl || customPhotoUrl || ''}
+                  alt="스캔 대상"
+                  className="w-full h-[68vh] object-cover"
+                />
+              )}
               {/* 4 Corner White Brackets */}
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                 <div className="relative w-[72vw] max-w-[270px] aspect-square">
@@ -1924,9 +1861,9 @@ export const LensView: React.FC<LensViewProps> = ({
               </div>
               <p className="absolute bottom-6 left-0 right-0 text-center text-[17px] font-bold text-white drop-shadow-md px-4">
                 {reanalysisStatus === 'reanalyzing'
-                  ? '선택한 영역을 다시 살펴보고 있어요'
-                  : analysisStageText === 'gemini_retry'
-                  ? '사진을 더 정밀하게 분석하고 있어요'
+                  ? '선택한 영역을 다시 분석하고 있어요'
+                  : analysisStageText === 'deep_scan'
+                  ? '특징을 정밀 분석 중이에요'
                   : '생물을 찾고 있어요'}
               </p>
             </div>
@@ -1955,6 +1892,16 @@ export const LensView: React.FC<LensViewProps> = ({
                 {isAlbumSelectMode ? `${selectedAlbumIds.length}장 선택됨` : '모아로그 촬영 앨범'}
               </h2>
               <div className="flex items-center gap-2">
+                {!isAlbumSelectMode && (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="px-3 py-1.5 rounded-full bg-[#202320] text-white text-[12px] font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>사진 추가</span>
+                  </button>
+                )}
                 {filteredAlbumItems.length > 0 && (
                   <button
                     type="button"
@@ -1982,16 +1929,16 @@ export const LensView: React.FC<LensViewProps> = ({
               </div>
             </div>
 
-            {/* Helper Subtitle + Filter Pills */}
+            {/* Helper Subtitle + Filter Pills + Pending Banner */}
             <div className="px-4 pb-3 space-y-3 shrink-0">
               <p className="text-[13px] text-[#8c948a] leading-relaxed">
                 {isAlbumSelectMode
-                  ? '삭제할 사진을 골라 주세요. 등록한 사진은 삭제돼도 도감에 남아요.'
+                  ? '삭제할 사진을 선택하세요. 등록된 도감은 유지돼요.'
                   : albumFilter === 'unregistered'
-                  ? '아직 등록하지 않은 사진이에요. 눌러서 확인하고 등록하세요.'
+                  ? '눌러서 바로 도감에 등록하세요.'
                   : albumFilter === 'registered'
-                  ? '도감에 등록한 사진이에요. 눌러서 도감 상세로 가요.'
-                  : '사진을 눌러 확인하고 도감에 등록하세요. 찍은 사진은 30일 동안 보관돼요.'}
+                  ? '눌러서 도감 상세로 이동해요.'
+                  : '미등록 사진은 30일간 안전하게 보관돼요.'}
               </p>
 
               <div className="flex items-center gap-2">
@@ -2017,6 +1964,29 @@ export const LensView: React.FC<LensViewProps> = ({
                   );
                 })}
               </div>
+
+              {!isAlbumSelectMode && unregisteredAlbumCount > 0 && albumFilter !== 'registered' && (
+                <div className="rounded-2xl bg-[#f4fbdd] border border-[#c4eb43] px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[12px] font-bold text-[#202320] tabular-nums">
+                      등록 대기 사진 {unregisteredAlbumCount}장
+                    </p>
+                    <p className="text-[11px] text-[#55614a]">
+                      지금 바로 도감에 추가해 보세요
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const firstPending = combinedAlbumItems.find((i) => !i.isRegistered);
+                      if (firstPending) handleAlbumItemClick(firstPending);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-[#202320] text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                  >
+                    바로 등록
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Photo Grid grouped by Date */}
@@ -2025,13 +1995,22 @@ export const LensView: React.FC<LensViewProps> = ({
                 <div className="py-20 text-center space-y-3">
                   <Camera className="w-9 h-9 text-[#b5bcb4] mx-auto" />
                   <p className="text-[14px] font-semibold text-[#626961]">보관된 사진이 아직 없어요</p>
-                  <button
-                    type="button"
-                    onClick={() => setIsAlbumOpen(false)}
-                    className="px-5 py-2.5 rounded-xl bg-black text-white text-xs font-bold cursor-pointer"
-                  >
-                    카메라로 촬영하기
-                  </button>
+                  <div className="flex items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="px-4 py-2.5 rounded-xl bg-[#c4eb43] text-[#141814] text-xs font-bold cursor-pointer"
+                    >
+                      사진 올리기
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsAlbumOpen(false)}
+                      className="px-4 py-2.5 rounded-xl bg-black text-white text-xs font-bold cursor-pointer"
+                    >
+                      카메라로 돌아가기
+                    </button>
+                  </div>
                 </div>
               ) : (
                 groupedAlbumSections.map((group) => (
@@ -2043,6 +2022,7 @@ export const LensView: React.FC<LensViewProps> = ({
                       {group.items.map((item) => {
                         const isSelected = selectedAlbumIds.includes(item.id);
                         const daysLeft = getDaysRemainingIn30Days(item.createdAt);
+                        const isUnknown = !item.speciesName || item.speciesName === '미확인';
                         return (
                           <button
                             key={item.id}
@@ -2073,7 +2053,7 @@ export const LensView: React.FC<LensViewProps> = ({
                           >
                             <img
                               src={item.imageUrl}
-                              alt={item.speciesName}
+                              alt={item.speciesName || '미확인 사진'}
                               className="w-full h-full object-cover"
                             />
 
@@ -2085,7 +2065,7 @@ export const LensView: React.FC<LensViewProps> = ({
                               </div>
                             )}
 
-                            {/* Selection check or D-N badge */}
+                            {/* Selection check or status/D-N badge */}
                             {isAlbumSelectMode ? (
                               <div
                                 className={`absolute top-1.5 right-1.5 w-6 h-6 rounded-full flex items-center justify-center ${
@@ -2096,19 +2076,28 @@ export const LensView: React.FC<LensViewProps> = ({
                               >
                                 <Check className="w-3.5 h-3.5 stroke-[2.5]" />
                               </div>
-                            ) : (
-                              !item.isRegistered &&
-                              daysLeft <= 10 && (
-                                <span className="absolute top-1.5 right-1.5 px-2 py-0.5 rounded-full bg-black/75 text-white text-[10px] font-bold tabular-nums">
-                                  D-{daysLeft}
-                                </span>
-                              )
-                            )}
+                            ) : !item.isRegistered ? (
+                              <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full bg-[#c4eb43] text-[#141814] text-[9px] font-extrabold shadow-xs tabular-nums">
+                                {daysLeft <= 10 ? `D-${daysLeft}` : '미등록'}
+                              </span>
+                            ) : null}
 
                             {/* Bottom-left species label */}
                             <div className="absolute bottom-1.5 left-1.5 right-1.5 flex">
-                              <span className="px-2 py-0.5 rounded-full bg-black/75 text-white text-[11px] font-bold truncate max-w-full">
-                                {item.speciesName || '미확인'}
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold truncate max-w-full ${
+                                  item.isRegistered
+                                    ? 'bg-black/75 text-white'
+                                    : isUnknown
+                                    ? 'bg-[#202320]/90 text-[#c4eb43]'
+                                    : 'bg-[#202320]/90 text-white'
+                                }`}
+                              >
+                                {isUnknown
+                                  ? '미확인 · 확인하기'
+                                  : item.isRegistered
+                                  ? item.speciesName
+                                  : `${item.speciesName} · 등록 전`}
                               </span>
                             </div>
                           </button>
@@ -2183,13 +2172,20 @@ export const LensView: React.FC<LensViewProps> = ({
             {captureFlow === 'low_confidence' && (
               <div className="flex-1 flex flex-col items-center justify-center text-center px-2 space-y-5">
                 <div className="space-y-4">
-                  <h2 className="text-[22px] font-bold text-[#202320] tracking-tight">
-                    {activeShot.preset.name}
-                  </h2>
+                  <div className="space-y-1">
+                    <h2 className="text-[22px] font-bold text-[#202320] tracking-tight">
+                      {activeShot.species.name || '미확인 생물'}
+                    </h2>
+                    {activeShot.species.scientific && (
+                      <p className="text-[12px] text-[#8c948a] italic">
+                        {activeShot.species.scientific}
+                      </p>
+                    )}
+                  </div>
                   <div className="w-36 h-36 mx-auto flex items-center justify-center">
                     <img
                       src={activeShot.imageUrl}
-                      alt={activeShot.preset.name}
+                      alt={activeShot.species.name || '촬영된 사진'}
                       className="max-w-full max-h-full object-contain rounded-2xl shadow-md border-4 border-white"
                     />
                   </div>
@@ -2197,7 +2193,9 @@ export const LensView: React.FC<LensViewProps> = ({
                     <span className="w-5 h-5 rounded-full bg-[#c92a2a] text-white text-[12px] font-extrabold flex items-center justify-center">
                       !
                     </span>
-                    <span className="text-[14px] font-semibold text-[#202320]">신뢰도 매우낮음</span>
+                    <span className="text-[14px] font-semibold text-[#202320] tabular-nums">
+                      일치도 낮음 ({activeShot.confidence}%)
+                    </span>
                   </div>
                 </div>
 
@@ -2237,7 +2235,7 @@ export const LensView: React.FC<LensViewProps> = ({
 
             {captureFlow === 'not_found' && (
               <div className="flex-1 flex flex-col items-center justify-center text-center px-2 space-y-5">
-                <div className="w-52 h-52 rounded-full overflow-hidden bg-[#f4f5f4] border border-[#e6e9e5]">
+                <div className="w-48 h-48 rounded-3xl overflow-hidden bg-[#f4f5f4] border border-[#e6e9e5]">
                   <img
                     src={activeShot.imageUrl}
                     alt="감지된 사진"
@@ -2246,7 +2244,9 @@ export const LensView: React.FC<LensViewProps> = ({
                 </div>
                 <div className="space-y-1.5">
                   <h2 className="text-[21px] font-bold text-[#202320]">생물을 찾지 못했어요</h2>
-                  <p className="text-[13px] text-[#8c948a]">사진이 흔들렸거나 생물이 너무 작을 수 있어요</p>
+                  <p className="text-[13px] text-[#8c948a]">
+                    영역을 확대해 다시 찾거나 이름을 직접 골라 주세요
+                  </p>
                 </div>
 
                 <div className="w-full max-w-sm bg-[#f4f5f4] rounded-[20px] p-4 text-left space-y-3">
@@ -2284,7 +2284,7 @@ export const LensView: React.FC<LensViewProps> = ({
 
             {captureFlow === 'offline' && (
               <div className="flex-1 flex flex-col items-center justify-center text-center px-4 space-y-6">
-                <div className="w-56 h-56 rounded-full overflow-hidden bg-[#f4f5f4] border border-[#e6e9e5]">
+                <div className="w-52 h-52 rounded-3xl overflow-hidden bg-[#f4f5f4] border border-[#e6e9e5]">
                   <img
                     src={activeShot.imageUrl}
                     alt="보관된 사진"
@@ -2292,9 +2292,9 @@ export const LensView: React.FC<LensViewProps> = ({
                   />
                 </div>
                 <div className="space-y-2">
-                  <h2 className="text-[21px] font-bold text-[#202320]">지금은 확인할 수 없어요</h2>
+                  <h2 className="text-[21px] font-bold text-[#202320]">연결이 불안정해요</h2>
                   <p className="text-[13px] text-[#8c948a] leading-relaxed max-w-xs mx-auto">
-                    연결이 불안정해요. 사진은 최근 촬영에 안전하게 보관했어요
+                    사진은 앨범에 보관했어요. 잠시 후 다시 확인해 주세요.
                   </p>
                 </div>
               </div>
@@ -2313,7 +2313,7 @@ export const LensView: React.FC<LensViewProps> = ({
                     }}
                     className="w-full h-14 rounded-2xl bg-black hover:bg-[#202320] text-white font-bold text-[15px] cursor-pointer"
                   >
-                    맞아요
+                    이 생물이 맞아요
                   </button>
                   <button
                     type="button"
@@ -2323,7 +2323,7 @@ export const LensView: React.FC<LensViewProps> = ({
                     }}
                     className="w-full h-14 rounded-2xl bg-white border border-[#e6e9e5] text-[#202320] font-bold text-[15px] cursor-pointer"
                   >
-                    다른 생명체예요
+                    영역 확대해서 다시 판별하기
                   </button>
                 </>
               )}
@@ -2333,23 +2333,32 @@ export const LensView: React.FC<LensViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setCaptureFlow(null);
-                      setCustomPhotoUrl(null);
+                      setDirectEditTarget({ x: 50, y: 50 });
+                      setIsDirectEditSheetOpen(true);
                     }}
                     className="w-full h-14 rounded-2xl bg-black hover:bg-[#202320] text-white font-bold text-[15px] cursor-pointer"
                   >
-                    다시 촬영하기
+                    영역 확대해서 다시 찾기
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCaptureFlow(null);
-                      setIsAlbumOpen(true);
-                    }}
-                    className="w-full h-14 rounded-2xl bg-white border border-[#e6e9e5] text-[#202320] font-bold text-[15px] cursor-pointer"
-                  >
-                    앨범에서 고르기
-                  </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsManualSpeciesPickerOpen(true)}
+                      className="h-12 rounded-2xl bg-white border border-[#e6e9e5] text-[#202320] font-bold text-[13px] cursor-pointer"
+                    >
+                      직접 종 선택하기
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCaptureFlow(null);
+                        setCustomPhotoUrl(null);
+                      }}
+                      className="h-12 rounded-2xl bg-white border border-[#e6e9e5] text-[#202320] font-bold text-[13px] cursor-pointer"
+                    >
+                      다시 촬영하기
+                    </button>
+                  </div>
                 </>
               )}
 
@@ -2359,7 +2368,10 @@ export const LensView: React.FC<LensViewProps> = ({
                     type="button"
                     onClick={() => {
                       setCaptureFlow(null);
-                      runIdentificationPipeline(activeShot.imageUrl, activeShot.preset.name, activeShot.isAlbum, activeShot.preset);
+                      runIdentificationPipeline(activeShot.imageUrl, {
+                        fromAlbum: activeShot.isAlbum,
+                        existingAlbumId: activeShot.id,
+                      });
                     }}
                     className="w-full h-14 rounded-2xl bg-black hover:bg-[#202320] text-white font-bold text-[15px] cursor-pointer"
                   >
@@ -2374,7 +2386,7 @@ export const LensView: React.FC<LensViewProps> = ({
                     }}
                     className="w-full h-14 rounded-2xl bg-white border border-[#e6e9e5] text-[#202320] font-bold text-[15px] cursor-pointer"
                   >
-                    나중에 최근 촬영에서 확인하기
+                    촬영 앨범에서 나중에 확인하기
                   </button>
                 </>
               )}
@@ -2461,9 +2473,9 @@ export const LensView: React.FC<LensViewProps> = ({
                   />
                 </div>
                 <div className="min-w-0 flex-1 text-left">
-                  <p className="text-[12px] font-bold text-[#202320]">선택한 영역 확대 재분석</p>
+                  <p className="text-[12px] font-bold text-[#202320]">선택 영역 정밀 재분석</p>
                   <p className="text-[11px] text-[#8c948a] truncate">
-                    선택 지점을 중심으로 Gemini가 다시 판별해요
+                    지정한 대상을 중심으로 다시 판별해요
                   </p>
                 </div>
                 <button
@@ -2487,25 +2499,20 @@ export const LensView: React.FC<LensViewProps> = ({
                     const croppedUrl = await cropImageAtFocus(activeShot.imageUrl, directEditTarget, 0.55);
                     setLastReanalysisArgs({
                       croppedUrl,
-                      hintName: activeShot.preset.name,
                       isAlbum: activeShot.isAlbum,
+                      existingAlbumId: activeShot.id,
                       focusCropNote,
                     });
-                    runIdentificationPipeline(
-                      croppedUrl,
-                      activeShot.preset.name,
-                      activeShot.isAlbum,
-                      undefined,
-                      {
-                        forceGemini: true,
-                        isReanalysis: true,
-                        focusCropNote,
-                      }
-                    );
+                    runIdentificationPipeline(croppedUrl, {
+                      fromAlbum: activeShot.isAlbum,
+                      existingAlbumId: activeShot.id,
+                      isReanalysis: true,
+                      focusCropNote,
+                    });
                   }}
                   className="w-full h-14 rounded-2xl bg-black hover:bg-[#202320] text-white font-bold text-[15px] cursor-pointer"
                 >
-                  이 대상으로 확인
+                  이 대상으로 다시 식별
                 </button>
                 <button
                   type="button"
@@ -2541,17 +2548,38 @@ export const LensView: React.FC<LensViewProps> = ({
               className="w-full max-w-md bg-white rounded-t-[28px] px-5 pt-3 pb-6 text-[#202320] shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto"
             >
               <div className="w-9 h-1 rounded-full bg-[#d2d7d1] mx-auto" />
-              <div className="flex items-center justify-between">
+              <div className="relative flex items-center justify-between min-h-[36px]">
                 <button
                   type="button"
                   onClick={() => setCaptureFlow(null)}
-                  className="w-9 h-9 rounded-full bg-[#f4f5f4] flex items-center justify-center cursor-pointer"
+                  className="w-9 h-9 rounded-full bg-[#f4f5f4] flex items-center justify-center cursor-pointer shrink-0"
                   aria-label="닫기"
                 >
                   <X className="w-4 h-4 text-[#626961]" />
                 </button>
-                <h3 className="text-[16px] font-bold text-[#202320]">포착 결과</h3>
-                <div className="w-9" />
+                <h3 className="text-[16px] font-bold text-[#202320] absolute left-1/2 -translate-x-1/2 pointer-events-none whitespace-nowrap">
+                  생물 확인
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDirectEditTarget({ x: 50, y: 50 });
+                    setIsDirectEditSheetOpen(true);
+                  }}
+                  className="px-2.5 min-h-[36px] rounded-full bg-[#f4f5f4] text-[11px] font-semibold text-[#454a44] flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap"
+                >
+                  <Crosshair className="w-3.5 h-3.5 shrink-0" />
+                  <span>영역 다시 잡기</span>
+                </button>
+              </div>
+
+              {/* 3-Step Collection Stepper */}
+              <div className="flex items-center justify-center gap-1.5 sm:gap-2 text-[11px] font-bold">
+                <span className="px-2.5 py-1 rounded-full bg-[#f4f5f4] text-[#626961] whitespace-nowrap">1. 포착</span>
+                <span className="text-[#c5cbc3] shrink-0">→</span>
+                <span className="px-2.5 py-1 rounded-full bg-[#202320] text-[#c4eb43] whitespace-nowrap">2. 생물 확인</span>
+                <span className="text-[#c5cbc3] shrink-0">→</span>
+                <span className="px-2.5 py-1 rounded-full bg-[#f4f5f4] text-[#8c948a] whitespace-nowrap">3. 도감 등록</span>
               </div>
 
               <div className="w-28 h-28 mx-auto flex items-center justify-center">
@@ -2564,7 +2592,7 @@ export const LensView: React.FC<LensViewProps> = ({
 
               <div className="text-center space-y-1">
                 <h2 className="text-[22px] font-bold text-[#202320]">이 생물이 맞나요?</h2>
-                <p className="text-[13px] text-[#8c948a]">AI가 추정한 후보예요 · 맞는 종을 골라 주세요</p>
+                <p className="text-[13px] text-[#8c948a]">가장 닮은 생물을 골라 주세요</p>
               </div>
 
               <div className="space-y-2.5">
@@ -2577,7 +2605,7 @@ export const LensView: React.FC<LensViewProps> = ({
                       onClick={() => setSelectedCandidateIndex(idx)}
                       className={`w-full p-4 rounded-2xl flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
                         selected
-                          ? 'border-2 border-[#c4eb43] bg-white'
+                          ? 'border-2 border-[#c4eb43] bg-white shadow-xs'
                           : 'border border-[#e6e9e5] bg-white hover:bg-[#fbfbfb]'
                       }`}
                     >
@@ -2592,7 +2620,8 @@ export const LensView: React.FC<LensViewProps> = ({
                         <div className="min-w-0">
                           <p className="text-[15px] font-bold text-[#202320] truncate">{cand.koreanName}</p>
                           <p className="text-[12px] text-[#8c948a] truncate">
-                            {cand.scientificName} · {cand.family}
+                            {cand.scientificName}
+                            {cand.family ? ` · ${cand.family}` : ''}
                           </p>
                         </div>
                       </div>
@@ -2604,28 +2633,63 @@ export const LensView: React.FC<LensViewProps> = ({
                 })}
               </div>
 
+              {/* Dynamic Selected Candidate Info Preview Box */}
+              {candidateList[selectedCandidateIndex] && (
+                <div className="rounded-2xl bg-[#f4f5f4] p-3.5 space-y-1.5 text-left border border-[#e6e9e5]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12px] font-bold text-[#626961]">
+                      선택된 후보 종 특징
+                    </span>
+                    <span className="text-[11px] font-bold text-black bg-white px-2 py-0.5 rounded-full shadow-2xs tabular-nums">
+                      {candidateList[selectedCandidateIndex].percent}% 일치
+                    </span>
+                  </div>
+                  <p className="text-[13px] text-[#202320] leading-relaxed">
+                    {candidateList[selectedCandidateIndex].keyIdentification ||
+                      `${candidateList[selectedCandidateIndex].koreanName}의 외형 특징을 사진과 대조해 보세요.`}
+                  </p>
+                  {Array.isArray(candidateList[selectedCandidateIndex].tags) &&
+                    candidateList[selectedCandidateIndex].tags.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-1">
+                        {candidateList[selectedCandidateIndex].tags.map((tag, tIdx) => (
+                          <span
+                            key={tIdx}
+                            className="px-2 py-0.5 rounded-md bg-white text-[#454a44] text-[11px] font-medium border border-[#e6e9e5]"
+                          >
+                            #{tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                </div>
+              )}
+
               <div className="space-y-2 pt-1">
                 <button
                   type="button"
-                  onClick={handleConfirmCandidate}
+                  onClick={() => handleConfirmCandidate()}
                   className="w-full h-14 rounded-2xl bg-black hover:bg-[#202320] text-white font-bold text-[15px] cursor-pointer"
                 >
-                  이 종으로 등록하기
+                  이 생물로 등록하기
                 </button>
-                <div className="flex items-center justify-center gap-6 pt-1">
+                <div className="flex items-center justify-center gap-4 pt-1 flex-wrap">
                   <button
                     type="button"
-                    onClick={() => setCaptureFlow(null)}
-                    className="text-[13px] font-semibold text-[#8c948a] hover:text-[#202320] cursor-pointer py-1"
+                    onClick={() => {
+                      setCaptureFlow(null);
+                      setCustomPhotoUrl(null);
+                      setToastMessage('촬영 앨범에 담아두었어요.');
+                    }}
+                    className="text-[13px] font-semibold text-[#454a44] hover:text-[#202320] cursor-pointer py-1"
                   >
-                    다시 찍기
+                    나중에 등록
                   </button>
                   <button
                     type="button"
                     onClick={() => setIsManualSpeciesPickerOpen(true)}
                     className="text-[13px] font-semibold text-[#8c948a] hover:text-[#202320] cursor-pointer py-1"
                   >
-                    직접 종 찾기
+                    직접 이름 검색
                   </button>
                 </div>
               </div>
@@ -2640,9 +2704,9 @@ export const LensView: React.FC<LensViewProps> = ({
       <AnimatePresence>
         {captureFlow === 'result' && activeShot && (
           <div
-            className="fixed inset-0 z-[65] bg-black/50 backdrop-blur-xs flex items-end justify-center select-none"
+            className="fixed inset-0 z-[65] bg-black/55 backdrop-blur-xs flex items-end justify-center select-none"
             onClick={() => {
-              if (resultStage !== 'analyzing') setCaptureFlow(null);
+              if (resultStage !== 'analyzing') closeCaptureResultSheet();
             }}
           >
             <motion.div
@@ -2656,78 +2720,191 @@ export const LensView: React.FC<LensViewProps> = ({
               <div className="w-9 h-1 rounded-full bg-[#d2d7d1] mx-auto mb-3 shrink-0" />
 
               {/* Sheet Top Bar */}
-              <div className="flex items-center justify-between mb-4 shrink-0">
+              <div className="relative flex items-center justify-between min-h-[36px] mb-3 shrink-0">
                 <button
                   type="button"
                   disabled={resultStage === 'analyzing'}
-                  onClick={() => setCaptureFlow(null)}
-                  className="w-9 h-9 rounded-full bg-[#f4f5f4] flex items-center justify-center cursor-pointer disabled:opacity-40"
+                  onClick={() => closeCaptureResultSheet()}
+                  className="w-9 h-9 rounded-full bg-[#f4f5f4] flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0"
                   aria-label="닫기"
                 >
                   <X className="w-4 h-4 text-[#626961]" />
                 </button>
-                <h3 className="text-[16px] font-bold text-[#202320]">포착 결과</h3>
-                <div className="w-9" />
+                <h3 className="text-[16px] font-bold text-[#202320] absolute left-1/2 -translate-x-1/2 pointer-events-none whitespace-nowrap">
+                  {resultStage === 'done'
+                    ? '도감 등록 완료'
+                    : resultStage === 'analyzing'
+                    ? '포착 감정 중'
+                    : '생물 확인'}
+                </h3>
+                {resultStage === 'ready' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDirectEditTarget({ x: 50, y: 50 });
+                      setIsDirectEditSheetOpen(true);
+                    }}
+                    className="px-2.5 min-h-[36px] rounded-full bg-[#f4f5f4] text-[11px] font-semibold text-[#454a44] flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap"
+                  >
+                    <Crosshair className="w-3.5 h-3.5 shrink-0" />
+                    <span>영역 다시 잡기</span>
+                  </button>
+                ) : (
+                  <div className="w-9 shrink-0" />
+                )}
+              </div>
+
+              {/* 3-Step Collection Stepper */}
+              <div className="flex items-center justify-center gap-1.5 sm:gap-2 text-[11px] font-bold mb-4 shrink-0">
+                <span className="px-2.5 py-1 rounded-full bg-[#f4f5f4] text-[#626961] whitespace-nowrap">1. 포착</span>
+                <span className="text-[#c5cbc3] shrink-0">→</span>
+                <span
+                  className={`px-2.5 py-1 rounded-full whitespace-nowrap ${
+                    resultStage === 'done'
+                      ? 'bg-[#f4f5f4] text-[#626961]'
+                      : 'bg-[#202320] text-[#c4eb43]'
+                  }`}
+                >
+                  2. 생물 확인
+                </span>
+                <span className="text-[#c5cbc3] shrink-0">→</span>
+                <span
+                  className={`px-2.5 py-1 rounded-full whitespace-nowrap ${
+                    resultStage === 'done'
+                      ? 'bg-[#c4eb43] text-[#141814]'
+                      : 'bg-[#f4f5f4] text-[#8c948a]'
+                  }`}
+                >
+                  3. 도감 등록
+                </span>
               </div>
 
               {/* STAGE 1 & 2: Ready or Analyzing */}
               {resultStage !== 'done' && (() => {
                 const isNewDiscovery = !existingSpecimens.some(
-                  (s) => s.isCollected && !s.isPending && s.koreanName === activeShot.preset.name
+                  (s) => s.isCollected && !s.isPending && s.koreanName === activeShot.species.name
                 );
-                const categoryLabel = getSpeciesTaxonomyCategoryLabel(activeShot.preset.category);
+                const categoryLabel = getSpeciesTaxonomyCategoryLabel(activeShot.species.category);
                 return (
-                  <div className="flex-1 flex flex-col justify-between space-y-6">
-                    <div className="space-y-5 text-center pt-1">
-                      {isNewDiscovery && (
-                        <div className="flex justify-start">
-                          <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-black text-white text-[11px] font-bold">
-                            <span>NEW</span>
-                            <span>✦</span>
-                            <span>처음 만난 생물</span>
-                          </span>
+                  <div className="flex-1 flex flex-col justify-between space-y-5">
+                    {resultStage === 'analyzing' ? (
+                      <div className="py-4 flex flex-col items-center text-center space-y-5">
+                        <div className="relative w-48 h-48 rounded-[24px] overflow-hidden bg-[#141814] border-2 border-[#c4eb43] shadow-lg">
+                          <img
+                            src={activeShot.imageUrl}
+                            alt={activeShot.species.name || '포착 생물'}
+                            className="w-full h-full object-cover opacity-90"
+                          />
+                          <motion.div
+                            aria-hidden="true"
+                            initial={{ y: -20 }}
+                            animate={{ y: 196 }}
+                            transition={{ duration: 1.25, repeat: Infinity, ease: 'easeInOut' }}
+                            className="absolute inset-x-0 h-10 bg-gradient-to-b from-transparent via-[#c4eb43]/60 to-transparent pointer-events-none"
+                          />
                         </div>
-                      )}
 
-                      <div className="h-48 flex items-center justify-center">
-                        <img
-                          src={activeShot.imageUrl}
-                          alt={activeShot.preset.name}
-                          className="max-h-full max-w-[220px] object-contain rounded-2xl"
-                        />
+                        <div className="space-y-1.5">
+                          <p className="text-[18px] font-bold text-[#202320] tracking-tight">
+                            포착 등급 · 한줄평 분석 중
+                          </p>
+                          <p className="text-[12px] text-[#8c948a]">
+                            {activeShot.species.name || '자연 생물'}의 최고의 순간을 담고 있어요
+                          </p>
+                        </div>
+
+                        <div className="grid grid-cols-4 gap-1.5 w-full max-w-[280px]">
+                          {['구도', '시선', '배경', '선명도'].map((axis) => (
+                            <div
+                              key={axis}
+                              className="py-1.5 rounded-xl bg-[#f4f5f4] border border-[#e6e9e5] text-[11px] font-bold text-[#626961]"
+                            >
+                              {axis}
+                            </div>
+                          ))}
+                        </div>
                       </div>
+                    ) : (
+                      <div className="space-y-4 text-center pt-1">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          {isNewDiscovery ? (
+                            <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-black text-white text-[11px] font-bold whitespace-nowrap">
+                              <span>✦ NEW 첫 발견</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#f4fbdd] border border-[#c4eb43] text-[#4e660c] text-[11px] font-bold whitespace-nowrap">
+                              <span>재관찰 · 기록 추가</span>
+                            </span>
+                          )}
+                          {activeShot.confidence > 0 && (
+                            <span className="px-2.5 py-1 rounded-full bg-[#f4f5f4] text-[#454a44] text-[11px] font-bold tabular-nums whitespace-nowrap shrink-0">
+                              일치도 {activeShot.confidence}%
+                            </span>
+                          )}
+                        </div>
 
-                      <div className="space-y-1.5">
-                        <h2 className="text-[26px] font-bold text-[#202320] tracking-tight">
-                          {activeShot.preset.name}
-                        </h2>
-                        <p className="text-[13px] text-[#8c948a]">
-                          {categoryLabel} · {activeShot.preset.family || '자연생물과'} · {activeShot.preset.scientific}
-                        </p>
-                      </div>
+                        <div className="h-44 flex items-center justify-center">
+                          <img
+                            src={activeShot.imageUrl}
+                            alt={activeShot.species.name || '포착 생물'}
+                            className="max-h-full max-w-[220px] object-contain rounded-2xl shadow-xs"
+                          />
+                        </div>
 
-                      {resultStage === 'ready' ? (
-                        <div className="space-y-2 pt-2">
-                          <p className="text-[14px] text-[#626961]">등록하면 AI가 등급과 한줄평을 분석해요</p>
+                        <div className="space-y-1">
+                          <h2 className="text-[26px] font-bold text-[#202320] tracking-tight">
+                            {activeShot.species.name || '자연 생물'}
+                          </h2>
+                          <p className="text-[13px] text-[#8c948a]">
+                            {categoryLabel}
+                            {activeShot.species.family ? ` · ${activeShot.species.family}` : ''}
+                            {activeShot.species.scientific ? ` · ${activeShot.species.scientific}` : ''}
+                          </p>
+                        </div>
+
+                        {candidateList.length > 1 && (
+                          <div className="text-left space-y-1.5 pt-1">
+                            <p className="text-[11px] font-bold text-[#626961] px-0.5">
+                              비슷한 생물 후보
+                            </p>
+                            <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+                              {candidateList.map((cand, idx) => {
+                                const isCurrent = cand.koreanName === activeShot.species.name;
+                                return (
+                                  <button
+                                    key={`${cand.koreanName}-${idx}`}
+                                    type="button"
+                                    onClick={() => handleConfirmCandidate(idx)}
+                                    className={`px-3 py-1.5 rounded-xl text-[12px] font-bold whitespace-nowrap cursor-pointer border transition-colors ${
+                                      isCurrent
+                                        ? 'bg-[#202320] text-[#c4eb43] border-[#202320]'
+                                        : 'bg-[#f4f5f4] text-[#454a44] border-[#e6e9e5] hover:border-[#202320]'
+                                    }`}
+                                  >
+                                    {cand.koreanName} {cand.percent}%
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="space-y-2 pt-1">
+                          <p className="text-[13px] text-[#626961]">
+                            포착 등급과 AI 한줄평이 함께 저장돼요
+                          </p>
                           <button
                             type="button"
                             onClick={() => setIsManualSpeciesPickerOpen(true)}
-                            className="text-[12px] text-[#8c948a] underline hover:text-[#202320] cursor-pointer"
+                            className="text-[12px] text-[#626961] font-semibold underline hover:text-[#202320] cursor-pointer"
                           >
-                            혹시 다른 생물인가요? 이름 변경하기
+                            다른 생물인가요? 직접 선택
                           </button>
                         </div>
-                      ) : (
-                        <div className="flex items-center justify-center gap-2.5 pt-2">
-                          <div className="w-5 h-5 rounded-full border-2 border-[#202320] border-t-transparent animate-spin shrink-0" />
-                          <span className="text-[14px] font-medium text-[#626961]">
-                            AI가 등급과 한줄평을 분석하고 있어요
-                          </span>
-                        </div>
-                      )}
-                    </div>
+                      </div>
+                    )}
 
-                    <div className="space-y-2 pt-4">
+                    <div className="space-y-2 pt-2">
                       {resultStage === 'ready' ? (
                         <>
                           <button
@@ -2737,13 +2914,30 @@ export const LensView: React.FC<LensViewProps> = ({
                           >
                             도감에 등록하기
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setCaptureFlow(null)}
-                            className="w-full py-2 text-[13px] font-semibold text-[#8c948a] hover:text-[#202320] cursor-pointer"
-                          >
-                            다시 찍기
-                          </button>
+                          <div className="flex items-center justify-center gap-4 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCaptureFlow(null);
+                                setCustomPhotoUrl(null);
+                                setToastMessage('촬영 앨범에 담아두었어요.');
+                              }}
+                              className="py-2 text-[13px] font-semibold text-[#454a44] hover:text-[#202320] cursor-pointer"
+                            >
+                              나중에 등록
+                            </button>
+                            <span className="text-[#d2d7d1]">·</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCaptureFlow(null);
+                                setCustomPhotoUrl(null);
+                              }}
+                              className="py-2 text-[13px] font-semibold text-[#8c948a] hover:text-[#202320] cursor-pointer"
+                            >
+                              다시 찍기
+                            </button>
+                          </div>
                         </>
                       ) : (
                         <button
@@ -2751,7 +2945,7 @@ export const LensView: React.FC<LensViewProps> = ({
                           disabled
                           className="w-full h-14 rounded-2xl bg-[#eaede9] text-[#a0a79e] font-bold text-[15px]"
                         >
-                          분석하는 중이에요
+                          감정 결과를 불러오는 중...
                         </button>
                       )}
                     </div>
@@ -2759,19 +2953,32 @@ export const LensView: React.FC<LensViewProps> = ({
                 );
               })()}
 
-              {/* STAGE 3: Done (Collectible card showcase, XP bar fill, AI 한줄평) */}
+              {/* STAGE 3: Done (Collectible card showcase, color swatches, XP gain, badge unlock highlight) */}
               {resultStage === 'done' && (() => {
                 const sp = registeredSpecimen;
-                const name = sp?.koreanName || activeShot.preset.name;
-                const sci = sp?.scientificName || activeShot.preset.scientific;
-                const fam = sp?.family || activeShot.preset.family || '자연생물과';
-                const catLabel = getSpeciesTaxonomyCategoryLabel(sp?.category || activeShot.preset.category);
+                const name = sp?.koreanName || activeShot.species.name;
+                const sci = sp?.scientificName || activeShot.species.scientific;
+                const fam = sp?.family || activeShot.species.family || '자연생물과';
+                const catLabel = getSpeciesTaxonomyCategoryLabel(sp?.category || activeShot.species.category);
                 const latestObs = sp?.observations?.[0];
                 const fallbackScore = getArtScore(name, activeShot.confidence);
                 const obsScore = latestObs?.photoScore ?? fallbackScore.total;
                 const obsGrade =
                   latestObs?.photoGrade || computePhotoGrade(obsScore);
                 const reviewText = latestObs?.aiOneLineReview || fallbackScore.feedbackTip;
+                const gradeLabelMap: Record<string, string> = {
+                  S: 'S등급 명작 포착',
+                  A: 'A등급 베스트 컷',
+                  B: 'B등급 현장 기록',
+                  C: 'C등급 기본 기록',
+                  D: '재촬영 추천',
+                  F: '재촬영 추천',
+                };
+                const gradeHeadline = gradeLabelMap[obsGrade] || '현장 포착 완료';
+                const paletteColors = (sp?.colorPalette && sp.colorPalette.length > 0
+                  ? sp.colorPalette
+                  : activeShot.species.colorPalette || ['#4D7C0F', '#EAB308', '#14532D']
+                ).slice(0, 3);
 
                 const displayedExp = xpAnimationState.animateToAfter
                   ? xpAnimationState.afterExp
@@ -2787,18 +2994,42 @@ export const LensView: React.FC<LensViewProps> = ({
                   ? `@${(userAccount.email || 'explorer').split('@')[0]}`
                   : '@moa_explorer';
                 const shortDistrict = (liveEnv.district || liveEnv.name || '').split(' ').slice(-1)[0] || liveEnv.name;
+                const gainedXp = captureResultMeta?.gainedXp ?? 0;
+                const wasNew = captureResultMeta?.wasNewDiscovery ?? true;
+                const obsCount = captureResultMeta?.obsCount ?? (sp?.observations?.length || 1);
 
                 return (
-                  <div className="space-y-5">
-                    {/* Title + Hexagon Grade Score */}
+                  <div className="space-y-4">
+                    {/* Discovery Kicker + Title + Grade */}
                     <div className="text-center space-y-1.5">
-                      <h2 className="text-[24px] font-bold text-[#202320] tracking-tight">{name}</h2>
+                      <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                        <span
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                            wasNew
+                              ? 'bg-[#202320] text-[#c4eb43]'
+                              : 'bg-[#f4fbdd] border border-[#c4eb43] text-[#4e660c]'
+                          }`}
+                        >
+                          {wasNew ? '✦ NEW 첫 발견' : `재관찰 · 누적 ${obsCount}회`}
+                        </span>
+                        {gainedXp > 0 && (
+                          <span className="px-2.5 py-1 rounded-full bg-[#f4fbdd] text-[#4e660c] text-[11px] font-extrabold tabular-nums">
+                            +{gainedXp} XP
+                          </span>
+                        )}
+                      </div>
+
+                      <h2 className="text-[24px] font-bold text-[#202320] tracking-tight pt-0.5">{name}</h2>
                       <p className="text-[12px] text-[#8c948a]">
-                        {catLabel} · {fam} · {sci}
+                        {catLabel}
+                        {fam ? ` · ${fam}` : ''}
+                        {sci ? ` · ${sci}` : ''}
                       </p>
-                      <div className="flex items-center justify-center gap-2 pt-1.5">
+
+                      <div className="flex items-center justify-center gap-2 pt-1">
                         <HexGradeBadge grade={obsGrade} size="md" />
-                        <span className="text-[17px] font-bold text-[#202320] tabular-nums">{obsScore}점</span>
+                        <span className="text-[17px] font-extrabold text-[#202320] tabular-nums">{obsScore}점</span>
+                        <span className="text-[12px] font-bold text-[#626961]">· {gradeHeadline}</span>
                       </div>
                     </div>
 
@@ -2815,14 +3046,34 @@ export const LensView: React.FC<LensViewProps> = ({
                         </button>
                       )}
 
-                      <div className="w-[168px] rounded-lg bg-[#65b200] p-2.5 text-white shadow-lg flex flex-col items-center">
-                        <span className="text-[9px] font-extrabold text-[#111906] mb-1.5 tracking-tight">
-                          Moalog
-                        </span>
+                      <motion.div
+                        initial={{ scale: 0.92, y: 12, opacity: 0 }}
+                        animate={{ scale: 1, y: 0, opacity: 1 }}
+                        transition={{ type: 'spring', damping: 20, stiffness: 280 }}
+                        className="w-[176px] rounded-xl bg-[#65b200] p-2.5 text-white shadow-lg flex flex-col items-center"
+                      >
+                        <div className="w-full flex items-center justify-between px-0.5 mb-1.5">
+                          <span className="text-[9px] font-extrabold text-[#111906] tracking-tight">
+                            Moalog
+                          </span>
+                          <div className="flex items-center gap-0.5">
+                            {paletteColors.map((hex, cIdx) => (
+                              <span
+                                key={cIdx}
+                                className="w-2 h-2 rounded-full border border-black/15"
+                                style={{ backgroundColor: hex }}
+                              />
+                            ))}
+                          </div>
+                        </div>
+
                         <div className="relative w-full rounded-xl bg-gradient-to-b from-[#2f322f] to-[#171917] p-2.5 space-y-2 border border-white/10 overflow-hidden">
-                          <div
-                            className="pointer-events-none absolute -top-6 -left-10 w-44 h-14 -rotate-35 bg-gradient-to-b from-white/15 to-transparent"
+                          <motion.div
                             aria-hidden="true"
+                            initial={{ x: -160 }}
+                            animate={{ x: 220 }}
+                            transition={{ duration: 1.4, delay: 0.2, ease: 'easeInOut' }}
+                            className="pointer-events-none absolute -top-6 -left-10 w-36 h-48 -rotate-25 bg-gradient-to-r from-transparent via-white/20 to-transparent"
                           />
                           <div className="flex justify-center">
                             <span className="px-2 py-0.5 rounded-full bg-white/10 text-[8px] font-semibold text-white/85">
@@ -2848,14 +3099,50 @@ export const LensView: React.FC<LensViewProps> = ({
                           </div>
                         </div>
                         <span className="text-[8px] font-bold text-[#111906] mt-1.5">{userHandle}</span>
-                      </div>
+                      </motion.div>
                     </div>
+
+                    {/* Inline Badge Unlock Highlight Banner */}
+                    {recentCaptureBadges && recentCaptureBadges.length > 0 && (
+                      <motion.button
+                        type="button"
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: 0.25 }}
+                        onClick={() => onInspectCaptureBadges?.()}
+                        className="w-full p-3.5 rounded-[18px] bg-[#f4fbdd] hover:bg-[#ebf6c6] border-2 border-[#c4eb43] flex items-center justify-between gap-3 text-left cursor-pointer transition-colors"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-10 h-10 rounded-xl bg-white border border-[#c4eb43] flex items-center justify-center text-xl shrink-0 shadow-2xs">
+                            {recentCaptureBadges[0].icon}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-[10px] font-extrabold text-[#6d8911] tracking-wide">
+                              NEW BADGE{recentCaptureBadges.length > 1 ? ` · ${recentCaptureBadges.length}개 해금` : ' 해금'}
+                            </p>
+                            <p className="text-[13px] font-bold text-[#202320] truncate">
+                              {recentCaptureBadges[0].title}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="px-2.5 py-1.5 rounded-xl bg-[#202320] text-[#c4eb43] text-[11px] font-bold shrink-0 whitespace-nowrap">
+                          받기 ›
+                        </span>
+                      </motion.button>
+                    )}
 
                     {/* Explorer Level & Animated XP Progress */}
                     <div className="space-y-2">
-                      <p className="text-[16px] font-bold text-[#202320]">
-                        Lv.{levelProg.level} {titleInfo.activeTitle}
-                      </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[15px] font-bold text-[#202320] truncate">
+                          Lv.{levelProg.level} {titleInfo.activeTitle}
+                        </p>
+                        {captureResultMeta?.leveledUp && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#202320] text-[#c4eb43] text-[10px] font-extrabold shrink-0">
+                            LEVEL UP!
+                          </span>
+                        )}
+                      </div>
                       <div className="w-full h-2.5 rounded-full bg-[#eaede9] overflow-hidden">
                         <div
                           className="h-full rounded-full bg-[#c4eb43] transition-all duration-700 ease-out"
@@ -2874,29 +3161,38 @@ export const LensView: React.FC<LensViewProps> = ({
                     </div>
 
                     {/* AI One-line Review */}
-                    <div className="rounded-[18px] bg-white border border-[#c4eb43] p-4 space-y-1.5">
+                    <div className="rounded-[18px] bg-white border border-[#c4eb43] p-3.5 space-y-1">
                       <div className="flex items-center gap-1.5 text-[12px] font-bold text-[#626961]">
                         <Sparkles className="w-3.5 h-3.5 text-[#06b6d4]" />
-                        <span>AI 한줄평</span>
+                        <span>AI 포착 코멘트</span>
                       </div>
                       <p className="text-[13px] text-[#202320] leading-relaxed">{reviewText}</p>
                     </div>
 
-                    {/* Bottom CTA */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCaptureFlow(null);
-                        if (registeredSpecimen && onSelectSpecimen) {
-                          onSelectSpecimen(registeredSpecimen);
-                        } else {
-                          onNavigateToArchive();
-                        }
-                      }}
-                      className="w-full h-14 rounded-2xl bg-black hover:bg-[#202320] text-white font-bold text-[15px] cursor-pointer"
-                    >
-                      도감에서 보기
-                    </button>
+                    {/* Bottom CTA: 도감에서 보기 + 계속 촬영하기 */}
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeCaptureResultSheet();
+                          if (registeredSpecimen && onSelectSpecimen) {
+                            onSelectSpecimen(registeredSpecimen);
+                          } else {
+                            onNavigateToArchive();
+                          }
+                        }}
+                        className="w-full h-14 rounded-2xl bg-black hover:bg-[#202320] text-white font-bold text-[15px] cursor-pointer"
+                      >
+                        도감에서 보기
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => closeCaptureResultSheet(true)}
+                        className="w-full h-12 rounded-2xl bg-[#f4f5f4] hover:bg-[#eaede9] text-[#202320] font-bold text-[14px] cursor-pointer"
+                      >
+                        계속 촬영하기
+                      </button>
+                    </div>
                   </div>
                 );
               })()}
@@ -2924,7 +3220,7 @@ export const LensView: React.FC<LensViewProps> = ({
               <div className="px-5 py-4 border-b border-[#efefef] flex items-center justify-between shrink-0">
                 <div>
                   <h3 className="text-base font-bold text-[#202320]">직접 종 선택하기</h3>
-                  <p className="text-xs text-[#8c948a] mt-0.5">도감 목록에서 맞는 생물 이름을 골라 주세요</p>
+                  <p className="text-xs text-[#8c948a] mt-0.5">목록에서 고르거나 원하는 생물 이름을 직접 입력할 수 있어요</p>
                 </div>
                 <button
                   type="button"
@@ -2942,7 +3238,7 @@ export const LensView: React.FC<LensViewProps> = ({
                     type="text"
                     value={manualSearchQuery}
                     onChange={(e) => setManualSearchQuery(e.target.value)}
-                    placeholder="생물 이름 검색 (예: 노랑코스모스, 참새, 물총새)..."
+                    placeholder="생물 이름 검색 또는 직접 입력 (예: 민들레, 참새, 배추흰나비)..."
                     className="w-full bg-white border border-[#e6e9e5] rounded-xl pl-9 pr-3 py-2.5 text-xs text-[#202320] placeholder:text-[#8c948a] focus:outline-none focus:border-black"
                   />
                   <Search className="w-4 h-4 text-[#8c948a] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -2974,6 +3270,59 @@ export const LensView: React.FC<LensViewProps> = ({
                 </div>
 
                 <div className="flex-1 min-h-[200px] overflow-y-auto space-y-2 pr-0.5">
+                  {manualSearchQuery.trim().length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const customName = manualSearchQuery.trim();
+                        const baseImg = activeShot?.imageUrl || customPhotoUrl || '';
+                        const chosenCat = (manualCategory === 'all' ? 'plants' : manualCategory) as Specimen['category'];
+                        const updatedSpecies = createEmptySpeciesData({
+                          name: customName,
+                          category: chosenCat,
+                          confidence: 100,
+                        });
+                        const shotId = activeShot?.id || `alb-${Date.now()}`;
+                        setActiveShot({
+                          id: shotId,
+                          imageUrl: baseImg,
+                          createdAt: activeShot?.createdAt || Date.now(),
+                          species: updatedSpecies,
+                          isAlbum: Boolean(activeShot?.isAlbum),
+                          isLive: Boolean(activeShot?.isLive),
+                          zoomScale: 1.0,
+                          focusPoint: { x: 50, y: 50 },
+                          focusAfMode: 'Auto Multi-AF',
+                          confidence: 100,
+                        });
+                        setStoredAlbum((prev) =>
+                          prev.map((a) =>
+                            a.id === shotId
+                              ? { ...a, speciesName: customName, category: chosenCat, confidence: 100 }
+                              : a
+                          )
+                        );
+                        setIsManualSpeciesPickerOpen(false);
+                        setManualSearchQuery('');
+                        setResultStage('ready');
+                        setRegisteredSpecimen(null);
+                        setCaptureFlow('result');
+                        sounds.playChime();
+                      }}
+                      className="w-full text-left p-3 rounded-2xl bg-[#f4fbdd] border border-[#c4eb43] hover:border-black flex items-center justify-between cursor-pointer"
+                    >
+                      <div className="min-w-0 pr-2">
+                        <p className="text-[13px] font-bold text-[#202320] truncate">
+                          ‘{manualSearchQuery.trim()}’(으)로 직접 이름 정하기
+                        </p>
+                        <p className="text-[11px] text-[#55614a]">
+                          목록에 없다면 입력한 이름으로 바로 도감에 등록해요
+                        </p>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[#202320] shrink-0" />
+                    </button>
+                  )}
+
                   {SPECIES_ECOLOGY_ENCYCLOPEDIA.filter((item) => {
                     if (manualCategory !== 'all' && item.category !== manualCategory) return false;
                     const q = manualSearchQuery.trim().toLowerCase();
@@ -2988,24 +3337,23 @@ export const LensView: React.FC<LensViewProps> = ({
                       key={item.id}
                       type="button"
                       onClick={() => {
-                        const baseImg = activeShot?.imageUrl || customPhotoUrl || currentPreset.image;
-                        const updatedPreset: PresetType = {
-                          ...currentPreset,
+                        const baseImg = activeShot?.imageUrl || customPhotoUrl || '';
+                        const updatedSpecies = createEmptySpeciesData({
                           name: item.koreanName,
                           scientific: item.scientificName,
-                          category: item.category as any,
+                          category: item.category as Specimen['category'],
                           family: item.family,
                           genus: item.order || item.family,
                           confidence: 98,
-                          image: baseImg,
                           wikiSummary: item.keyIdentification,
                           traitChips: item.tags || [],
-                        };
+                        });
+                        const shotId = activeShot?.id || `alb-${Date.now()}`;
                         setActiveShot({
-                          id: activeShot?.id || `alb-${Date.now()}`,
+                          id: shotId,
                           imageUrl: baseImg,
                           createdAt: activeShot?.createdAt || Date.now(),
-                          preset: updatedPreset,
+                          species: updatedSpecies,
                           isAlbum: Boolean(activeShot?.isAlbum),
                           isLive: Boolean(activeShot?.isLive),
                           zoomScale: 1.0,
@@ -3013,7 +3361,22 @@ export const LensView: React.FC<LensViewProps> = ({
                           focusAfMode: 'Auto Multi-AF',
                           confidence: 98,
                         });
+                        setStoredAlbum((prev) =>
+                          prev.map((a) =>
+                            a.id === shotId
+                              ? {
+                                  ...a,
+                                  speciesName: item.koreanName,
+                                  scientificName: item.scientificName,
+                                  category: item.category as Specimen['category'],
+                                  family: item.family,
+                                  confidence: 98,
+                                }
+                              : a
+                          )
+                        );
                         setIsManualSpeciesPickerOpen(false);
+                        setManualSearchQuery('');
                         setResultStage('ready');
                         setRegisteredSpecimen(null);
                         setCaptureFlow('result');
@@ -3098,9 +3461,9 @@ export const LensView: React.FC<LensViewProps> = ({
                       setIsFlow16LimitModalOpen(false);
                       onOpenInviteEvent();
                     }}
-                    className="w-full h-13 bg-[#f4fbdd] hover:bg-[#eaf6c3] border border-[#c4eb43] text-[#202320] font-bold text-sm rounded-2xl cursor-pointer tabular-nums"
+                    className="w-full min-h-[50px] py-2.5 px-4 bg-[#f4fbdd] hover:bg-[#eaf6c3] border border-[#c4eb43] text-[#202320] font-bold text-sm rounded-2xl cursor-pointer tabular-nums break-keep"
                   >
-                    출시 이벤트 · 친구 초대하고 무료 +1칸 받기 ({slotSummary.remainingInvites}명 남음)
+                    친구 초대하고 무료 +1칸 받기 ({slotSummary.remainingInvites}명 남음)
                   </button>
                 )}
                 <button
@@ -3215,9 +3578,7 @@ export const LensView: React.FC<LensViewProps> = ({
               <div className="space-y-1.5">
                 <h3 className="text-[20px] font-bold text-[#202320]">다시 분석하지 못했어요</h3>
                 <p className="text-[13px] text-[#626961] leading-relaxed">
-                  촬영한 사진은 그대로 안전하게 보관되어 있어요.
-                  <br />
-                  다시 분석하거나 도감에서 직접 종을 골라 보세요.
+                  사진은 안전하게 보관 중이에요. 재시도하거나 직접 종을 골라 주세요.
                 </p>
               </div>
               <div className="space-y-2.5">
@@ -3225,17 +3586,12 @@ export const LensView: React.FC<LensViewProps> = ({
                   type="button"
                   onClick={() => {
                     const args = lastReanalysisArgs;
-                    runIdentificationPipeline(
-                      args?.croppedUrl || activeShot.imageUrl,
-                      args?.hintName || activeShot.preset.name,
-                      args?.isAlbum ?? activeShot.isAlbum,
-                      undefined,
-                      {
-                        forceGemini: true,
-                        isReanalysis: true,
-                        focusCropNote: args?.focusCropNote,
-                      }
-                    );
+                    runIdentificationPipeline(args?.croppedUrl || activeShot.imageUrl, {
+                      fromAlbum: args?.isAlbum ?? activeShot.isAlbum,
+                      existingAlbumId: args?.existingAlbumId || activeShot.id,
+                      isReanalysis: true,
+                      focusCropNote: args?.focusCropNote,
+                    });
                   }}
                   className="w-full h-14 rounded-2xl bg-black hover:bg-[#202320] text-white font-bold text-[15px] cursor-pointer"
                 >
@@ -3294,12 +3650,10 @@ export const LensView: React.FC<LensViewProps> = ({
 
               <div className="space-y-1.5">
                 <h3 className="text-[21px] font-bold text-[#202320] tracking-tight tabular-nums">
-                  도감 {slotSummary.totalFreeSlots}칸을 모두 채웠어요!
+                  무료 도감 {slotSummary.totalFreeSlots}칸 완주!
                 </h3>
                 <p className="text-[13px] text-[#626961] leading-relaxed tabular-nums">
-                  무료 도감 {slotSummary.totalFreeSlots}칸을 완성한 멋진 탐험가예요.
-                  <br />
-                  지금까지 모은 기록은 도감에서 언제든 다시 볼 수 있어요.
+                  내 도감의 소중한 자연 기록은 언제든 다시 꺼내볼 수 있어요.
                 </p>
               </div>
 

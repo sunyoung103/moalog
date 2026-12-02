@@ -1,8 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Specimen, UserStats, Observation, NaturalistPersona, UserAccount, CommunityMemo } from './types';
 import { INITIAL_SPECIMENS } from './data/defaultSpecimens';
 import { NATURALIST_PERSONAS } from './data/hotspots';
 import { MAP_COMMUNITY_STORAGE_KEYS, isSpecimenProtected } from './data/communityMapData';
+import {
+  evaluateExplorerBadges,
+  EvaluatedBadge,
+  TOTAL_POLICY_BADGES_ADULT,
+  TOTAL_POLICY_BADGES_UNDER14,
+} from './data/badges';
 import { obfuscateCoordinates, getProtectedRegionLabel } from './utils/imagePrivacy';
 import { Navigation } from './components/Navigation';
 import { Header } from './components/Header';
@@ -18,6 +24,7 @@ import { HotspotGuideModal } from './components/HotspotGuideModal';
 import { ExportCardModal } from './components/ExportCardModal';
 import { ExplorerQuestModal } from './components/ExplorerQuestModal';
 import { AttendanceRetentionModal } from './components/AttendanceRetentionModal';
+import { BadgeUnlockModal } from './components/BadgeUnlockModal';
 import { SharedMemoLandingView } from './components/SharedMemoLandingView';
 import { InviteEventModal } from './components/InviteEventModal';
 import { Toast } from './components/Toast';
@@ -34,6 +41,7 @@ import {
   normalizeSpecimenObservations,
   syncRepresentativeStickerImage,
 } from './utils/representativePhoto';
+import { syncSilentCameraStorage, syncHapticsStorage } from './utils/cutoutHelper';
 
 const DEFAULT_USER_STATS: UserStats = {
   freeScans: 10,
@@ -53,6 +61,18 @@ const DEFAULT_USER_STATS: UserStats = {
   viewJournalMode: true,
   language: 'ko',
   showEnglishNameWithLocal: true,
+  questAlertsEnabled: true,
+  captureBadgeAlertsEnabled: true,
+  saveCapturedPhotosToDevice: false,
+  mapSettings: {
+    defaultVisibility: 'public',
+    hideExactLocation: true,
+    notifyComment: true,
+    notifyLike: true,
+    notifyReply: false,
+    notifyNearby: false,
+    notifyBadge: true,
+  },
   badges: [],
   exp: 0,
 };
@@ -187,6 +207,82 @@ export default function App() {
   const [easterEggQueue, setEasterEggQueue] = useState<EasterEggPopupItem[]>([]);
   const activeEasterEggPopup = easterEggQueue[0] || null;
 
+  // Badge unlock celebration queue + capture handoff
+  const [badgeUnlockQueue, setBadgeUnlockQueue] = useState<EvaluatedBadge[]>([]);
+  const [badgeModalBatchTotal, setBadgeModalBatchTotal] = useState(1);
+  const [recentCaptureBadges, setRecentCaptureBadges] = useState<EvaluatedBadge[]>([]);
+  const knownUnlockedBadgesRef = useRef<Set<string>>(new Set());
+  const hasInitializedBadgesRef = useRef(false);
+  const skipNextBadgePopupRef = useRef(false);
+  const activeBadgeUnlock = badgeUnlockQueue[0] || null;
+
+  const evaluateBadgesNow = (forceCheck = false) => {
+    const evaluated = evaluateExplorerBadges(specimens, userStats, userAccount);
+    const unlockedNow = evaluated.filter((b) => b.isUnlocked);
+
+    if (!hasInitializedBadgesRef.current || skipNextBadgePopupRef.current) {
+      knownUnlockedBadgesRef.current = new Set(unlockedNow.map((b) => b.id));
+      hasInitializedBadgesRef.current = true;
+      skipNextBadgePopupRef.current = false;
+      const missingIds = unlockedNow
+        .map((b) => b.id)
+        .filter((id) => !(userStats.badges || []).includes(id));
+      if (missingIds.length > 0) {
+        setUserStats((prev) => ({
+          ...prev,
+          badges: Array.from(new Set([...(prev.badges || []), ...missingIds])),
+        }));
+      }
+      return;
+    }
+
+    const newlyUnlocked = unlockedNow.filter(
+      (b) => !knownUnlockedBadgesRef.current.has(b.id)
+    );
+    if (newlyUnlocked.length === 0 && !forceCheck) return;
+    if (newlyUnlocked.length === 0) return;
+
+    newlyUnlocked.forEach((b) => knownUnlockedBadgesRef.current.add(b.id));
+    const bonusXp = newlyUnlocked.reduce((sum, b) => sum + (b.xpReward || 0), 0);
+
+    setUserStats((prev) => ({
+      ...prev,
+      badges: Array.from(new Set([...(prev.badges || []), ...newlyUnlocked.map((b) => b.id)])),
+      exp: (prev.exp || 0) + bonusXp,
+    }));
+
+    if (userStats.captureBadgeAlertsEnabled !== false) {
+      if (currentTab === 'lens') {
+        setRecentCaptureBadges((prev) => {
+          const existingIds = new Set(prev.map((p) => p.id));
+          return [...prev, ...newlyUnlocked.filter((b) => !existingIds.has(b.id))];
+        });
+      } else {
+        const existingIds = new Set(badgeUnlockQueue.map((p) => p.id));
+        const additions = newlyUnlocked.filter((b) => !existingIds.has(b.id));
+        if (additions.length > 0) {
+          setBadgeModalBatchTotal(badgeUnlockQueue.length + additions.length);
+          setBadgeUnlockQueue((prev) => {
+            const prevIds = new Set(prev.map((p) => p.id));
+            return [...prev, ...additions.filter((b) => !prevIds.has(b.id))];
+          });
+        }
+      }
+    }
+  };
+
+  useEffect(() => {
+    evaluateBadgesNow();
+  }, [specimens, userStats.streakDays, userStats.exploredHabitats?.length, userAccount?.isLoggedIn]);
+
+  useEffect(() => {
+    const handleCheckBadgesEvent = () => {
+      evaluateBadgesNow(true);
+    };
+    window.addEventListener('moalog:check-badges', handleCheckBadgesEvent);
+    return () => window.removeEventListener('moalog:check-badges', handleCheckBadgesEvent);
+  });
+
   // Sync to local storage
   useEffect(() => {
     try {
@@ -198,6 +294,8 @@ export default function App() {
     try {
       localStorage.setItem('moalog_user_stats', JSON.stringify(userStats));
     } catch {}
+    syncSilentCameraStorage(userStats.soundEnabled !== false);
+    syncHapticsStorage(userStats.hapticsEnabled !== false);
   }, [userStats]);
 
   useEffect(() => {
@@ -328,16 +426,18 @@ export default function App() {
     if (!newSpecimen.isPending) {
       setHasNewStickerNotice(true);
       if (unlockedInviteeBonusNow) {
-        showToast(`첫 생물 기록 달성! 친구 초대 보너스 무료 +1칸이 추가되었어요 (총 ${slotSummary.totalFreeSlots + 1}칸).`);
+        showToast(`첫 등록 완료! 친구 초대 무료 +1칸 추가 (총 ${slotSummary.totalFreeSlots + 1}칸)`);
       } else if (!options?.suppressAttendanceModal) {
-        showToast(`'${newSpecimen.koreanName}' 도감에 등록되었습니다.`);
-        // Show retention modal ("내일도 도감 등록하고 뱃지 받으세요") on successful specimen registration!
-        setTimeout(() => {
-          setIsAttendanceModalOpen(true);
-        }, 600);
+        showToast(`'${newSpecimen.koreanName}' 도감 등록 완료`);
+        // Show retention modal only when quest/attendance alerts are enabled
+        if (userStats.questAlertsEnabled !== false) {
+          setTimeout(() => {
+            setIsAttendanceModalOpen(true);
+          }, 600);
+        }
       }
     } else {
-      showToast(`'${newSpecimen.koreanName}' 임시 보관함에 저장되었습니다.`);
+      showToast(`'${newSpecimen.koreanName}' 보관함에 담아두었어요.`);
     }
 
     let earnedXp = 0;
@@ -366,12 +466,9 @@ export default function App() {
     const nextTotalSlots = unlockedInviteeBonusNow
       ? slotSummary.totalFreeSlots + 1
       : slotSummary.totalFreeSlots;
-    const queuedPopups: EasterEggPopupItem[] = [];
+    const eggPreview = evaluateNonBadgeEasterEggs(newSpecimen, latestObs, userStats);
     setUserStats((prev) => {
       const eggResult = evaluateNonBadgeEasterEggs(newSpecimen, latestObs, prev);
-      if (eggResult.newPopups.length > 0) {
-        queuedPopups.push(...eggResult.newPopups);
-      }
       return {
         ...prev,
         freeScans: !prev.isProUser ? Math.max(0, nextTotalSlots - nextCollectedTotal) : prev.freeScans,
@@ -383,8 +480,8 @@ export default function App() {
         inviteeBonusClaimed: unlockedInviteeBonusNow ? true : prev.inviteeBonusClaimed,
       };
     });
-    if (queuedPopups.length > 0) {
-      setEasterEggQueue((q) => [...q, ...queuedPopups]);
+    if (eggPreview.newPopups.length > 0) {
+      setEasterEggQueue((q) => [...q, ...eggPreview.newPopups]);
     }
   };
 
@@ -477,49 +574,43 @@ export default function App() {
   };
 
   const handleDeleteObservation = (specimenId: string, observationIndex: number) => {
-    setSpecimens((prev) =>
-      prev.map((s) => {
-        if (s.id === specimenId) {
-          const prevList = s.observations ? [...s.observations] : [];
-          const prevRepIndex = resolveRepresentativeIndex(prevList, s.originalImage);
-          const isDeletingRep = observationIndex === prevRepIndex;
+    const computeUpdatedSpecimen = (s: Specimen): Specimen => {
+      const prevList = s.observations ? [...s.observations] : [];
+      const prevRepIndex = resolveRepresentativeIndex(prevList, s.originalImage);
+      const isDeletingRep = observationIndex === prevRepIndex;
 
-          const obsList = [...prevList];
-          if (obsList.length > 0 && observationIndex >= 0 && observationIndex < obsList.length) {
-            obsList.splice(observationIndex, 1);
-          }
+      const obsList = [...prevList];
+      if (obsList.length > 0 && observationIndex >= 0 && observationIndex < obsList.length) {
+        obsList.splice(observationIndex, 1);
+      }
 
-          let nextObservations = obsList;
-          let nextOriginal = s.originalImage || '';
-          let nextSticker = s.stickerImage;
+      let nextObservations = obsList;
+      let nextOriginal = s.originalImage || '';
+      let nextSticker = s.stickerImage;
 
-          if (obsList.length > 0) {
-            const normalized = normalizeSpecimenObservations(
-              obsList,
-              isDeletingRep ? undefined : s.originalImage,
-              isDeletingRep ? 0 : undefined
-            );
-            nextObservations = normalized.observations;
-            nextOriginal = normalized.representativeUrl || obsList[0].photoUrl || nextOriginal;
-            if (isDeletingRep) {
-              nextSticker = syncRepresentativeStickerImage(s.stickerImage, s.originalImage, nextOriginal);
-            }
-          }
-
-          const updated: Specimen = {
-            ...s,
-            observations: nextObservations,
-            originalImage: nextOriginal,
-            stickerImage: nextSticker,
-          };
-          if (selectedSpecimen?.id === specimenId) {
-            setSelectedSpecimen(updated);
-          }
-          return updated;
+      if (obsList.length > 0) {
+        const normalized = normalizeSpecimenObservations(
+          obsList,
+          isDeletingRep ? undefined : s.originalImage,
+          isDeletingRep ? 0 : undefined
+        );
+        nextObservations = normalized.observations;
+        nextOriginal = normalized.representativeUrl || obsList[0].photoUrl || nextOriginal;
+        if (isDeletingRep) {
+          nextSticker = syncRepresentativeStickerImage(s.stickerImage, s.originalImage, nextOriginal);
         }
-        return s;
-      })
-    );
+      }
+
+      return {
+        ...s,
+        observations: nextObservations,
+        originalImage: nextOriginal,
+        stickerImage: nextSticker,
+      };
+    };
+
+    setSpecimens((prev) => prev.map((s) => (s.id === specimenId ? computeUpdatedSpecimen(s) : s)));
+    setSelectedSpecimen((prev) => (prev?.id === specimenId ? computeUpdatedSpecimen(prev) : prev));
     showToast('관찰 사진이 삭제되었습니다.');
   };
 
@@ -624,6 +715,7 @@ export default function App() {
     }
 
     if (payload?.isNewSignup) {
+      skipNextBadgePopupRef.current = true;
       const nextPersona = payload.selectedPersona || 'general';
       const isUnder14Signup = Boolean(payload.account?.isUnder14 || payload.account?.ageGroup === 'under14');
       const appliedRef = !isUnder14Signup ? payload.appliedReferralCode?.trim() : '';
@@ -661,6 +753,7 @@ export default function App() {
   };
 
   const handleLoginSuccess = (acc: UserAccount) => {
+    skipNextBadgePopupRef.current = true;
     setUserAccount(acc);
 
     // 1. Upgrade user stats & retain exp/scans
@@ -715,6 +808,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    skipNextBadgePopupRef.current = true;
     setUserAccount({
       isLoggedIn: false,
       email: '',
@@ -745,10 +839,16 @@ export default function App() {
   };
 
   const handleDeleteAccount = () => {
+    skipNextBadgePopupRef.current = true;
+    const wasLoggedIn = userAccount.isLoggedIn;
     try {
       localStorage.clear();
     } catch {}
-    setSpecimens(INITIAL_SPECIMENS);
+    setSpecimens(
+      INITIAL_SPECIMENS.map((s) =>
+        s.id === 'sp-kingfisher-001' ? { ...s, isCollected: true } : { ...s, isCollected: false }
+      )
+    );
     setUserStats(DEFAULT_USER_STATS);
     setUserAccount({
       isLoggedIn: false,
@@ -758,7 +858,11 @@ export default function App() {
     });
     setIsMyPageOpen(false);
     setIsOnboardingOpen(true);
-    showToast('회원 탈퇴 및 모든 계정 데이터가 완전히 삭제되었습니다.');
+    showToast(
+      wasLoggedIn
+        ? '회원 탈퇴 및 모든 계정 데이터가 완전히 삭제되었습니다.'
+        : '기기에 저장된 관찰 기록과 설정이 초기화되었습니다.'
+    );
   };
 
   const rawActiveSpecimens = specimens.filter((s) => !s.isDeleted);
@@ -837,6 +941,21 @@ export default function App() {
             currentPersona={userStats.persona || 'general'}
             userStats={userStats}
             userAccount={userAccount}
+            recentCaptureBadges={recentCaptureBadges}
+            onInspectCaptureBadges={() => {
+              if (recentCaptureBadges.length > 0) {
+                setBadgeModalBatchTotal(recentCaptureBadges.length);
+                setBadgeUnlockQueue(recentCaptureBadges);
+                setRecentCaptureBadges([]);
+              }
+            }}
+            onDismissCaptureDone={() => {
+              if (recentCaptureBadges.length > 0) {
+                setBadgeModalBatchTotal(recentCaptureBadges.length);
+                setBadgeUnlockQueue((prev) => [...prev, ...recentCaptureBadges]);
+                setRecentCaptureBadges([]);
+              }
+            }}
             onSelectSpecimen={(sp) => {
               setHasNewStickerNotice(false);
               setCurrentTab('archive');
@@ -1095,6 +1214,38 @@ export default function App() {
           </div>
         </div>
       )}
+      {/* Badge Unlock Celebration Modal */}
+      {(() => {
+        const { under14, showShare } = getUnder14DesignFlags(userAccount);
+        const totalPolicy = under14 ? TOTAL_POLICY_BADGES_UNDER14 : TOTAL_POLICY_BADGES_ADULT;
+        const unlockedTotal = evaluateExplorerBadges(specimens, userStats, userAccount).filter(
+          (b) => b.isUnlocked
+        ).length;
+        const currentStepIndex = Math.max(1, badgeModalBatchTotal - badgeUnlockQueue.length + 1);
+        return (
+          <BadgeUnlockModal
+            badge={activeBadgeUnlock}
+            queueCount={badgeModalBatchTotal}
+            currentIndex={currentStepIndex}
+            unlockedTotal={unlockedTotal}
+            totalPolicyBadges={totalPolicy}
+            showShare={showShare}
+            onClose={() => {
+              setBadgeUnlockQueue((q) => {
+                const rest = q.slice(1);
+                if (rest.length === 0) setBadgeModalBatchTotal(1);
+                return rest;
+              });
+            }}
+            onOpenBadgeCollection={() => {
+              setBadgeUnlockQueue([]);
+              setBadgeModalBatchTotal(1);
+              setIsQuestModalOpen(true);
+            }}
+            onShowToast={showToast}
+          />
+        );
+      })()}
     </div>
   );
 }

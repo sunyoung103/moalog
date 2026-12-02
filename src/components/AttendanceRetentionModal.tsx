@@ -53,18 +53,18 @@ export const AttendanceRetentionModal: React.FC<AttendanceRetentionModalProps> =
         {/* Badge / Step indicator */}
         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#f4fbdd] text-[#202320] text-xs font-bold border border-[#c4eb43]">
           <Sparkles className="w-3.5 h-3.5 text-[#6d8911]" />
-          <span>1일 차 방문</span>
+          <span>DAY 1 · 연속 탐험 시작</span>
         </div>
 
         {/* Title */}
         <div className="space-y-1.5">
           <h3 className="text-[20px] font-bold text-[#202320] tracking-tight leading-snug">
-            내일도 도감 등록하고
+            내일도 1종 포착하고
             <br />
-            뱃지 받으세요
+            연속 출석 뱃지 받기
           </h3>
           <p className="text-[13px] text-[#626961] leading-relaxed">
-            매일 한 종씩 관찰하면 탐험가 레벨이 빠르게 올라가요
+            매일 한 종씩, 나만의 자연 도감을 채워 보세요
           </p>
         </div>
 
@@ -102,7 +102,7 @@ export const AttendanceRetentionModal: React.FC<AttendanceRetentionModalProps> =
           className="w-full h-14 bg-black hover:bg-[#202320] text-white rounded-xl text-[15px] font-bold transition-all active:scale-[0.99] flex items-center justify-center gap-2 cursor-pointer"
         >
           <Camera className="w-4 h-4 text-[#c4eb43]" />
-          <span>촬영하러 가기</span>
+          <span>지금 바로 포착하기</span>
         </button>
       </motion.div>
     </div>

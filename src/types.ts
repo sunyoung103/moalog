@@ -140,7 +140,7 @@ export interface Candidate {
   category?: 'plants' | 'birds' | 'insects' | 'mammals' | 'reptiles' | 'amphibians' | 'fungi' | 'arachnids' | 'mollusks' | 'crustaceans' | 'others';
 }
 
-export type SupportedLanguage = 'ko' | 'en' | 'zh' | 'ja' | 'fr' | 'es' | 'de';
+export type SupportedLanguage = 'ko' | 'en' | 'zh' | 'ja' | 'fr' | 'es' | 'de' | 'vi' | 'th' | 'id' | 'pt' | 'it' | 'ru';
 
 export interface Specimen {
   id: string;
@@ -244,6 +244,8 @@ export interface UserStats {
   badges: string[];
   selectedTitleId?: string;
   questAlertsEnabled?: boolean;
+  captureBadgeAlertsEnabled?: boolean;
+  saveCapturedPhotosToDevice?: boolean;
   badgeHistoryPublic?: boolean;
   hideFromRanking?: boolean;
   mapSettings?: {

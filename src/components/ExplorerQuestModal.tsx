@@ -112,6 +112,35 @@ export const ExplorerQuestModal: React.FC<ExplorerQuestModalProps> = ({
     ? Math.min(100, Math.max(4, ((exp - currentTierBaseXp) / Math.max(1, nextTierXp - currentTierBaseXp)) * 100))
     : 100;
 
+  const streakDays = userStats.streakDays || 0;
+  const dailyQuests = [
+    {
+      id: 'q1',
+      title: '오늘의 첫 포착',
+      caption: '1종 기록하기',
+      progress: `${Math.min(1, collectedCount)}/1`,
+      reward: '+10 XP',
+      done: collectedCount > 0,
+    },
+    {
+      id: 'q2',
+      title: '도감 3종 컬렉션',
+      caption: '서로 다른 생물 모으기',
+      progress: `${Math.min(3, collectedCount)}/3`,
+      reward: '+10 XP',
+      done: collectedCount >= 3,
+    },
+    {
+      id: 'q3',
+      title: '연속 탐험 챌린지',
+      caption: '이틀 연속 기록 달성',
+      progress: `${Math.min(2, streakDays)}/2일`,
+      reward: '+10 XP',
+      done: streakDays >= 2,
+    },
+  ];
+  const dailyDoneCount = dailyQuests.filter((q) => q.done).length;
+
   const safeNickname = userAccount?.isLoggedIn
     ? `@${userAccount.nickname || (userAccount.email ? userAccount.email.split('@')[0] : userAccount.name) || 'explorer'}`
     : '@moalog_explorer';
@@ -180,9 +209,55 @@ export const ExplorerQuestModal: React.FC<ExplorerQuestModalProps> = ({
 
             <p className="text-xs text-[#626961] tabular-nums">
               {nextLevelTitle
-                ? `다음 단계 ${nextLevelTitle} (Lv.${nextTierLevel})까지 ${expNeeded.toLocaleString()} XP`
-                : '최고 등급 칭호 구간(Lv.30+)에 도달했어요'}
+                ? `${nextLevelTitle}(Lv.${nextTierLevel})까지 ${expNeeded.toLocaleString()} XP`
+                : '최고 에코마스터 등급(Lv.30+) 도달'}
             </p>
+          </div>
+
+          {/* Today's Explorer Quests */}
+          <div className="bg-white rounded-[20px] border border-[#e6e9e5] p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[13px] font-bold text-[#202320]">오늘의 탐험 퀘스트</span>
+              <span className="text-[11px] font-bold text-[#6d8911] tabular-nums">
+                {dailyDoneCount} / {dailyQuests.length} 완료
+              </span>
+            </div>
+            <div className="divide-y divide-[#f4f5f4]">
+              {dailyQuests.map((q) => (
+                <div key={q.id} className="py-2 first:pt-0.5 last:pb-0 flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
+                        q.done
+                          ? 'bg-[#202320] text-[#c4eb43]'
+                          : 'border border-dashed border-[#cfd4ce]'
+                      }`}
+                    >
+                      {q.done && <Check className="w-3 h-3 stroke-[3]" />}
+                    </span>
+                    <div className="min-w-0">
+                      <p
+                        className={`text-[13px] font-bold truncate ${
+                          q.done ? 'text-[#8c948a]' : 'text-[#202320]'
+                        }`}
+                      >
+                        {q.title}
+                      </p>
+                      <p className="text-[11px] text-[#8c948a] truncate tabular-nums">
+                        {q.caption} · {q.progress}
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className={`text-[11px] font-bold shrink-0 tabular-nums whitespace-nowrap ${
+                      q.done ? 'text-[#6d8911]' : 'text-[#202320]'
+                    }`}
+                  >
+                    {q.done ? '완료' : q.reward}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
 
           {/* Closest Goal Spotlight */}
@@ -193,7 +268,7 @@ export const ExplorerQuestModal: React.FC<ExplorerQuestModalProps> = ({
               className="w-full text-left bg-white rounded-[20px] border border-[#e6e9e5] hover:border-[#202320] p-4 space-y-2.5 transition-colors cursor-pointer"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[#626961]">달성이 가까운 뱃지</span>
+                <span className="text-xs font-bold text-[#626961]">달성 임박 뱃지</span>
                 <span className="text-xs font-bold text-[#6d8911] tabular-nums">
                   {closestBadge.currentProgress} / {closestBadge.targetProgress}
                   {closestBadge.progressUnit}
@@ -250,8 +325,8 @@ export const ExplorerQuestModal: React.FC<ExplorerQuestModalProps> = ({
             {displayedBadges.length === 0 ? (
               <div className="bg-white rounded-[20px] border border-[#e6e9e5] p-8 text-center text-xs text-[#8c948a]">
                 {badgeFilter === 'unlocked'
-                  ? '아직 획득한 뱃지가 없어요. 첫 생물을 포착해 보세요.'
-                  : '모든 탐사 뱃지를 획득했어요.'}
+                  ? '첫 생물을 포착하면 뱃지가 열려요.'
+                  : '모든 뱃지를 수집했어요!'}
               </div>
             ) : (
               <div className="grid grid-cols-3 gap-2.5">
@@ -372,7 +447,7 @@ export const ExplorerQuestModal: React.FC<ExplorerQuestModalProps> = ({
               <span className="text-[11px] font-bold text-[#8c948a] block uppercase tracking-wide">TIP</span>
               <p className="text-[13px] text-[#202320] leading-relaxed">
                 {selectedBadge.isUnlocked
-                  ? '얻은 뱃지는 내 프로필과 리포트에서 언제든 다시 볼 수 있어요.'
+                  ? '획득한 뱃지는 리포트와 뱃지함에서 언제든 자랑할 수 있어요.'
                   : selectedBadge.tip}
               </p>
             </div>

@@ -12,7 +12,7 @@ export interface ImageQualityReport {
 
 /**
  * Evaluates resolution, brightness, and edge sharpness using an offscreen canvas
- * to decide whether Stage 1 (Gen Bio) should escalate to Stage 2 (Gemini Vision).
+ * to provide image quality context for biological vision identification.
  */
 export async function assessImageQuality(imageSrc: string): Promise<ImageQualityReport> {
   const fallback: ImageQualityReport = {
@@ -176,18 +176,34 @@ export async function cropImageAtFocus(
  */
 export async function imageUrlToBase64(imageSrc: string): Promise<{ base64: string; mimeType: string } | null> {
   if (!imageSrc) return null;
+  let directDataFallback: { base64: string; mimeType: string } | null = null;
   if (imageSrc.startsWith('data:image/')) {
     const match = imageSrc.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
-    if (match) return { mimeType: match[1], base64: match[2] };
+    if (match) {
+      directDataFallback = { mimeType: match[1], base64: match[2] };
+      // Already compact enough for fast Vision API inference
+      if (match[2].length <= 220_000) {
+        return directDataFallback;
+      }
+    }
   }
-  if (typeof window === 'undefined') return null;
+  if (typeof window === 'undefined') return directDataFallback;
 
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val: { base64: string; mimeType: string } | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(val);
+    };
+    const timer = window.setTimeout(() => finish(directDataFallback), 5000);
+
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       try {
-        const maxDim = 960;
+        const maxDim = 896;
         const w = img.naturalWidth || img.width;
         const h = img.naturalHeight || img.height;
         const ratio = Math.min(1, maxDim / Math.max(1, w, h));
@@ -196,18 +212,18 @@ export async function imageUrlToBase64(imageSrc: string): Promise<{ base64: stri
         canvas.height = Math.max(1, Math.round(h * ratio));
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(null);
+          finish(directDataFallback);
           return;
         }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
         const base64 = dataUrl.replace(/^data:image\/jpeg;base64,/, '');
-        resolve({ mimeType: 'image/jpeg', base64 });
+        finish({ mimeType: 'image/jpeg', base64 });
       } catch {
-        resolve(null);
+        finish(directDataFallback);
       }
     };
-    img.onerror = () => resolve(null);
+    img.onerror = () => finish(directDataFallback);
     img.src = imageSrc;
   });
 }

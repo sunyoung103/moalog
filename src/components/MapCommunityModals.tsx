@@ -187,7 +187,7 @@ export const PlaceDetailModal: React.FC<PlaceDetailModalProps> = ({
             <button
               type="button"
               onClick={() => onToggleBookmarkPlace(place.id)}
-              className={`h-9 px-3 rounded-full border flex items-center gap-1.5 text-xs font-bold cursor-pointer shadow-2xs shrink-0 ${
+              className={`h-10 px-3.5 rounded-full border flex items-center gap-1.5 text-xs font-bold cursor-pointer shadow-2xs shrink-0 ${
                 isBookmarked
                   ? 'bg-[#f4fbdd] border-[#c4eb43] text-[#6d8911]'
                   : 'bg-white border-[#e6e9e5] text-[#202320] hover:bg-[#f4f5f4]'
@@ -296,11 +296,11 @@ export const PlaceDetailModal: React.FC<PlaceDetailModalProps> = ({
                             {m.speciesKoreanName}
                           </h5>
                           <p className="text-xs text-[#8c948a] mt-0.5 truncate">
-                            {getSpeciesTaxonomyCategoryLabel(m.category)} · {m.authorName} · {m.createdAt}
+                            {getSpeciesTaxonomyCategoryLabel(m.category)} · {m.authorName}
                           </p>
                         </div>
                       </div>
-                      <span className="text-[11px] font-medium text-[#8c948a] shrink-0">
+                      <span className="text-[11px] font-medium text-[#8c948a] shrink-0 tabular-nums">
                         {m.createdAt}
                       </span>
                     </button>
@@ -397,10 +397,10 @@ export const ClusterRecordsModal: React.FC<ClusterRecordsModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="w-7 h-7 -mr-1 rounded-full hover:bg-[#f4f5f4] flex items-center justify-center text-[#8c948a] hover:text-[#202320] cursor-pointer"
+              className="w-9 h-9 -mr-1 rounded-full hover:bg-[#f4f5f4] flex items-center justify-center text-[#8c948a] hover:text-[#202320] cursor-pointer"
               aria-label="닫기"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
 
@@ -921,7 +921,7 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
             onToggleBookmarkPlace(place.id);
           }}
           aria-label={isBookmarked ? '장소 즐겨찾기 해제' : '장소 즐겨찾기 추가'}
-          className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+          className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
             isBookmarked
               ? 'bg-[#202320] text-white'
               : 'bg-[#f4f5f4] text-[#8c948a] hover:text-[#202320]'
@@ -1100,10 +1100,10 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
                   <button
                     type="button"
                     onClick={() => onSearchChange('')}
-                    className="absolute right-3 p-1 text-[#8c948a] hover:text-[#202320] cursor-pointer"
+                    className="absolute right-1.5 w-9 h-9 rounded-full flex items-center justify-center text-[#8c948a] hover:text-[#202320] hover:bg-[#f4f5f4] cursor-pointer"
                     aria-label="검색어 지우기"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <X className="w-4 h-4" />
                   </button>
                 )}
               </form>
@@ -4452,13 +4452,14 @@ export interface MapSettingsModalProps {
   onUpdateStats?: (patch: Partial<UserStats>) => void;
   onUpdateMapSettings?: (patch: NonNullable<UserStats['mapSettings']>) => void;
   onTogglePushDiscoveryAlerts?: () => void;
-  hideProtectedLocations: boolean;
-  onToggleHideProtected: () => void;
+  hideProtectedLocations?: boolean;
+  onToggleHideProtected?: () => void;
   blockedUserIds?: string[];
   onUnblockUser?: (userId: string) => void;
   locationPermissionDenied?: boolean;
   onRequestLocationPermission?: () => void;
   showCommunity: boolean;
+  onShowToast?: (msg: string) => void;
 }
 
 export const MapSettingsModal: React.FC<MapSettingsModalProps> = ({
@@ -4466,15 +4467,13 @@ export const MapSettingsModal: React.FC<MapSettingsModalProps> = ({
   onClose,
   userStats,
   onUpdateStats,
-  onUpdateMapSettings,
   onTogglePushDiscoveryAlerts,
-  hideProtectedLocations,
-  onToggleHideProtected,
   blockedUserIds = [],
   onUnblockUser,
   locationPermissionDenied = false,
   onRequestLocationPermission,
   showCommunity,
+  onShowToast,
 }) => {
   const [isBlockedSubView, setIsBlockedSubView] = useState(false);
 
@@ -4484,16 +4483,6 @@ export const MapSettingsModal: React.FC<MapSettingsModalProps> = ({
 
   if (!isOpen) return null;
 
-  const mapSettings = userStats?.mapSettings || {
-    defaultVisibility: 'public',
-    hideExactLocation: hideProtectedLocations,
-    notifyComment: true,
-    notifyLike: true,
-    notifyReply: false,
-    notifyNearby: false,
-    notifyBadge: true,
-  };
-  const badgePublicOn = userStats?.badgeHistoryPublic !== false;
   const hideFromRankingOn = Boolean(userStats?.hideFromRanking);
   const masterMapAlertOn = Boolean(userStats?.pushDiscoveryAlerts);
 
@@ -4513,19 +4502,19 @@ export const MapSettingsModal: React.FC<MapSettingsModalProps> = ({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#fbfbfb] sm:bg-black/50 sm:backdrop-blur-xs p-0 sm:p-4">
+      <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#fbfbfb] sm:bg-black/45 sm:backdrop-blur-xs p-0 sm:p-4">
         <motion.div
           initial={{ opacity: 0, y: 24 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 24 }}
-          className="w-full h-full sm:h-auto sm:max-h-[90vh] sm:max-w-lg bg-[#fbfbfb] sm:rounded-[28px] shadow-2xl sm:border sm:border-[#e6e9e5] overflow-hidden flex flex-col"
+          className="w-full h-full sm:h-auto sm:max-h-[85vh] sm:max-w-xl bg-[#fbfbfb] sm:rounded-[28px] shadow-2xl sm:border sm:border-[#e6e9e5] overflow-hidden flex flex-col"
         >
           {/* Header */}
           <div className="px-4 pt-3 pb-3 border-b border-[#efefef] bg-[#fbfbfb] flex items-center justify-between shrink-0">
             <button
               type="button"
               onClick={() => (isBlockedSubView ? setIsBlockedSubView(false) : onClose())}
-              className="w-10 h-10 rounded-full bg-white border border-[#e6e9e5] flex items-center justify-center text-[#202320] cursor-pointer shadow-2xs"
+              className="w-11 h-11 rounded-full bg-white border border-[#e6e9e5] flex items-center justify-center text-[#202320] cursor-pointer shadow-2xs"
               aria-label="뒤로"
             >
               <ChevronLeft className="w-5 h-5" />
@@ -4533,7 +4522,7 @@ export const MapSettingsModal: React.FC<MapSettingsModalProps> = ({
             <h3 className="text-[17px] font-bold text-[#202320]">
               {isBlockedSubView ? '차단한 탐험가' : '탐험맵 설정'}
             </h3>
-            <div className="w-10" />
+            <div className="w-11" />
           </div>
 
           {isBlockedSubView ? (
@@ -4546,7 +4535,7 @@ export const MapSettingsModal: React.FC<MapSettingsModalProps> = ({
                 blockedUserIds.map((uid) => (
                   <div
                     key={uid}
-                    className="p-4 rounded-[20px] bg-white border border-[#e6e9e5] flex items-center justify-between gap-3"
+                    className="p-4 rounded-2xl bg-white border border-[#e6e9e5] flex items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span className="w-9 h-9 rounded-full bg-[#f4f5f4] flex items-center justify-center text-sm shrink-0">
@@ -4559,7 +4548,7 @@ export const MapSettingsModal: React.FC<MapSettingsModalProps> = ({
                     <button
                       type="button"
                       onClick={() => onUnblockUser?.(uid)}
-                      className="px-3.5 py-1.5 rounded-xl bg-[#f4f5f4] hover:bg-[#eaede9] text-[12px] font-bold text-[#202320] cursor-pointer shrink-0"
+                      className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#f4f5f4] hover:bg-[#eaede9] text-[12px] font-bold text-[#202320] cursor-pointer shrink-0 whitespace-nowrap"
                     >
                       해제
                     </button>
@@ -4568,186 +4557,83 @@ export const MapSettingsModal: React.FC<MapSettingsModalProps> = ({
               )}
             </div>
           ) : (
-            <div className="p-4 overflow-y-auto space-y-6 flex-1 scrollbar-none">
-              {/* 공개 · 프라이버시 */}
+            <div className="p-4 overflow-y-auto space-y-5 flex-1 scrollbar-none">
+              {/* 기본 · 알림 */}
               <div className="space-y-2">
-                <h4 className="text-xs font-semibold text-[#8c948a] px-1">공개 · 프라이버시</h4>
+                <h4 className="text-xs font-semibold text-[#8c948a] px-1">위치 · 알림</h4>
                 <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f4f5f4]">
-                  {showCommunity && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const order: ('public' | 'nearby' | 'private')[] = ['public', 'nearby', 'private'];
-                          const cur = mapSettings.defaultVisibility || 'public';
-                          const next = order[(order.indexOf(cur) + 1) % order.length];
-                          onUpdateMapSettings?.({ ...mapSettings, defaultVisibility: next });
-                        }}
-                        className="w-full px-4 py-3.5 flex items-center justify-between text-left cursor-pointer"
-                      >
-                        <span className="text-[15px] font-semibold text-[#202320]">메모 공개 범위</span>
-                        <span className="text-[13px] text-[#8c948a] flex items-center gap-1">
-                          {mapSettings.defaultVisibility === 'nearby'
-                            ? '주변 탐험가만'
-                            : mapSettings.defaultVisibility === 'private'
-                            ? '나만 보기'
-                            : '전체 공개'}
-                          <ChevronRight className="w-4 h-4" />
-                        </span>
-                      </button>
-
-                      <div className="px-4 py-3.5 flex items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <span className="text-[15px] font-semibold text-[#202320] block">
-                            보호종 서식지 보호
-                          </span>
-                          <span className="text-xs text-[#8c948a] mt-0.5 block">
-                            천연기념물 · 멸종위기종은 설정과 무관하게 광역 권역(약 2km)으로만 표시돼요
-                          </span>
-                        </div>
-                        <span className="text-[12px] font-bold text-[#6d8911] shrink-0">
-                          항상 적용
-                        </span>
-                      </div>
-
-                      <div className="px-4 py-3.5 flex items-center justify-between gap-3">
-                        <div>
-                          <span className="text-[15px] font-semibold text-[#202320] block">
-                            정확한 위치 숨기기
-                          </span>
-                          <span className="text-xs text-[#8c948a] mt-0.5 block">
-                            일반 기록은 반경 300m 범위로만 보여 줘요
-                          </span>
-                        </div>
-                        {renderToggle(
-                          mapSettings.hideExactLocation ?? hideProtectedLocations,
-                          () => {
-                            const next = !(mapSettings.hideExactLocation ?? hideProtectedLocations);
-                            onUpdateMapSettings?.({ ...mapSettings, hideExactLocation: next });
-                            if (next !== hideProtectedLocations) onToggleHideProtected();
-                          },
-                          '정확한 위치 숨기기'
-                        )}
-                      </div>
-
-                      <div className="px-4 py-3.5 flex items-center justify-between gap-3">
-                        <div>
-                          <span className="text-[15px] font-semibold text-[#202320] block">뱃지 이력 공개</span>
-                          <span className="text-xs text-[#8c948a] mt-0.5 block">
-                            내 탐험 프로필에 획득한 뱃지를 보여 줘요
-                          </span>
-                        </div>
-                        {renderToggle(
-                          badgePublicOn,
-                          () => onUpdateStats?.({ badgeHistoryPublic: !badgePublicOn }),
-                          '뱃지 이력 공개'
-                        )}
-                      </div>
-
-                      <div className="px-4 py-3.5 flex items-center justify-between gap-3">
-                        <div>
-                          <span className="text-[15px] font-semibold text-[#202320] block">랭킹에서 숨기기</span>
-                          <span className="text-xs text-[#8c948a] mt-0.5 block">
-                            탐험 랭킹에 내 이름이 나타나지 않아요
-                          </span>
-                        </div>
-                        {renderToggle(
-                          hideFromRankingOn,
-                          () => onUpdateStats?.({ hideFromRanking: !hideFromRankingOn }),
-                          '랭킹에서 숨기기'
-                        )}
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => setIsBlockedSubView(true)}
-                        className="w-full px-4 py-3.5 flex items-center justify-between text-left cursor-pointer"
-                      >
-                        <span className="text-[15px] font-semibold text-[#202320]">차단한 탐험가</span>
-                        <span className="text-[13px] text-[#8c948a] flex items-center gap-1 tabular-nums">
-                          {blockedUserIds.length}명
-                          <ChevronRight className="w-4 h-4" />
-                        </span>
-                      </button>
-                    </>
-                  )}
-
                   <button
                     type="button"
                     onClick={() => onRequestLocationPermission?.()}
-                    className="w-full px-4 py-3.5 flex items-center justify-between text-left cursor-pointer"
+                    className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fbfbfb] transition-colors cursor-pointer"
                   >
-                    <span className="text-[15px] font-semibold text-[#202320]">위치 권한</span>
-                    <span className="text-[13px] text-[#8c948a] flex items-center gap-1">
-                      {locationPermissionDenied ? '꺼짐 · 다시 요청' : '허용됨'}
-                      <ChevronRight className="w-4 h-4" />
+                    <div>
+                      <span className="text-[15px] font-semibold text-[#202320] block">위치 권한</span>
+                      <span className="text-xs text-[#626961] mt-0.5 block">
+                        내 주변 탐험 구역 확인
+                      </span>
+                    </div>
+                    <span className={`text-[13px] font-semibold flex items-center gap-1 whitespace-nowrap ${locationPermissionDenied ? 'text-[#ff5100]' : 'text-[#6d8911]'}`}>
+                      {locationPermissionDenied ? '권한 요청' : '허용됨'}
+                      <ChevronRight className="w-4 h-4 text-[#8c948a]" />
                     </span>
                   </button>
-                </div>
-              </div>
 
-              {/* 탐험맵 알림 (전체 스위치 + 세부 알림) */}
-              <div className="space-y-2 pb-4">
-                <h4 className="text-xs font-semibold text-[#8c948a] px-1">탐험맵 알림</h4>
-                <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f4f5f4]">
-                  {showCommunity && (
-                    <div className="px-4 py-3.5 flex items-center justify-between gap-3">
-                      <div>
-                        <span className="text-[15px] font-semibold text-[#202320] block">탐험맵 알림 전체</span>
-                        <span className="text-xs text-[#8c948a] mt-0.5 block">
-                          끄면 탐험맵 활동 알림을 받지 않아요
-                        </span>
-                      </div>
-                      {renderToggle(
-                        masterMapAlertOn,
-                        () => onTogglePushDiscoveryAlerts?.(),
-                        '탐험맵 알림 전체'
-                      )}
-                    </div>
-                  )}
-
-                  {showCommunity && (
-                    <div className={`divide-y divide-[#f4f5f4] transition-opacity ${!masterMapAlertOn ? 'opacity-40 pointer-events-none' : ''}`}>
-                      <div className="px-4 py-3.5 flex items-center justify-between gap-3">
-                        <span className="text-[15px] font-semibold text-[#202320]">댓글</span>
-                        {renderToggle(
-                          Boolean(mapSettings.notifyComment),
-                          () => onUpdateMapSettings?.({ ...mapSettings, notifyComment: !mapSettings.notifyComment }),
-                          '댓글 알림'
-                        )}
-                      </div>
-                      <div className="px-4 py-3.5 flex items-center justify-between gap-3">
-                        <span className="text-[15px] font-semibold text-[#202320]">하트</span>
-                        {renderToggle(
-                          Boolean(mapSettings.notifyLike),
-                          () => onUpdateMapSettings?.({ ...mapSettings, notifyLike: !mapSettings.notifyLike }),
-                          '하트 알림'
-                        )}
-                      </div>
-                      <div className="px-4 py-3.5 flex items-center justify-between gap-3">
-                        <span className="text-[15px] font-semibold text-[#202320]">답글</span>
-                        {renderToggle(
-                          Boolean(mapSettings.notifyReply),
-                          () => onUpdateMapSettings?.({ ...mapSettings, notifyReply: !mapSettings.notifyReply }),
-                          '답글 알림'
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className={`px-4 py-3.5 flex items-center justify-between gap-3 transition-opacity ${showCommunity && !masterMapAlertOn ? 'opacity-40 pointer-events-none' : ''}`}>
+                  <div className="px-4 py-3.5 flex items-center justify-between gap-3">
                     <div>
-                      <span className="text-[15px] font-semibold text-[#202320] block">주변 새 기록</span>
-                      <span className="text-xs text-[#8c948a] mt-0.5 block">1km 안에 새 메모가 올라오면</span>
+                      <span className="text-[15px] font-semibold text-[#202320] block">탐험맵 알림</span>
+                      <span className="text-xs text-[#626961] mt-0.5 block">
+                        {showCommunity ? '댓글·하트 및 주변 새 기록 안내' : '주변 새 생태 기록 안내'}
+                      </span>
                     </div>
                     {renderToggle(
-                      Boolean(mapSettings.notifyNearby),
-                      () => onUpdateMapSettings?.({ ...mapSettings, notifyNearby: !mapSettings.notifyNearby }),
-                      '주변 새 기록 알림'
+                      masterMapAlertOn,
+                      () => {
+                        onTogglePushDiscoveryAlerts?.();
+                        onShowToast?.(masterMapAlertOn ? '탐험맵 알림이 꺼졌습니다' : '탐험맵 알림이 켜졌습니다');
+                      },
+                      '탐험맵 알림'
                     )}
                   </div>
                 </div>
               </div>
+
+              {/* 커뮤니티 · 안전 */}
+              {showCommunity && (
+                <div className="space-y-2 pb-2">
+                  <h4 className="text-xs font-semibold text-[#8c948a] px-1">커뮤니티</h4>
+                  <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f4f5f4]">
+                    <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                      <div>
+                        <span className="text-[15px] font-semibold text-[#202320] block">랭킹에서 숨기기</span>
+                        <span className="text-xs text-[#626961] mt-0.5 block">
+                          탐험 랭킹에 내 이름을 노출하지 않아요
+                        </span>
+                      </div>
+                      {renderToggle(
+                        hideFromRankingOn,
+                        () => {
+                          onUpdateStats?.({ hideFromRanking: !hideFromRankingOn });
+                          onShowToast?.('설정이 저장되었습니다');
+                        },
+                        '랭킹에서 숨기기'
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setIsBlockedSubView(true)}
+                      className="w-full min-h-[52px] px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fbfbfb] transition-colors cursor-pointer"
+                    >
+                      <span className="text-[15px] font-semibold text-[#202320]">차단한 탐험가</span>
+                      <span className="text-[13px] text-[#626961] flex items-center gap-1 tabular-nums whitespace-nowrap">
+                        {blockedUserIds.length}명
+                        <ChevronRight className="w-4 h-4 text-[#8c948a]" />
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </motion.div>
@@ -4980,7 +4866,8 @@ export const MapMenuDrawerModal: React.FC<MapMenuDrawerModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="w-9 h-9 rounded-full bg-[#f4f5f4] flex items-center justify-center text-[#202320] cursor-pointer"
+              className="w-10 h-10 rounded-full bg-[#f4f5f4] hover:bg-[#e6e9e5] flex items-center justify-center text-[#202320] cursor-pointer"
+              aria-label="탐험 메뉴 닫기"
             >
               <X className="w-4 h-4" />
             </button>

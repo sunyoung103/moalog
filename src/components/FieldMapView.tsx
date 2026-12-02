@@ -16,6 +16,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  ChevronDown,
   X,
   Search,
   User,
@@ -449,6 +450,7 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
     readStoredJson(MAP_COMMUNITY_STORAGE_KEYS.FOLLOWED_USERS, ['explorer-sol'])
   );
   const [hideProtectedLocations, setHideProtectedLocations] = useState<boolean>(() =>
+    userStats?.mapSettings?.hideExactLocation ??
     readStoredJson(MAP_COMMUNITY_STORAGE_KEYS.HIDE_PROTECTED, true)
   );
   const [notifications, setNotifications] = useState<MapNotification[]>(() =>
@@ -480,6 +482,7 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
   useEffect(() => {
     try {
       localStorage.setItem(MAP_COMMUNITY_STORAGE_KEYS.MEMOS, JSON.stringify(communityMemos));
+      window.dispatchEvent(new CustomEvent('moalog:check-badges'));
     } catch {}
   }, [communityMemos]);
 
@@ -561,6 +564,12 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
       localStorage.setItem(MAP_COMMUNITY_STORAGE_KEYS.FOLLOWED_USERS, JSON.stringify(followedUserIds));
     } catch {}
   }, [followedUserIds]);
+
+  useEffect(() => {
+    if (typeof userStats?.mapSettings?.hideExactLocation === 'boolean') {
+      setHideProtectedLocations(userStats.mapSettings.hideExactLocation);
+    }
+  }, [userStats?.mapSettings?.hideExactLocation]);
 
   useEffect(() => {
     try {
@@ -1550,21 +1559,19 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
   };
 
   const handleToggleBookmarkMemo = (memoId: string) => {
-    setBookmarkedMemoIds((prev) => {
-      const exists = prev.includes(memoId);
-      const next = exists ? prev.filter((id) => id !== memoId) : [memoId, ...prev];
-      onShowToast?.(exists ? '메모 즐겨찾기를 해제했어요.' : '탐사 메모를 즐겨찾기에 저장했어요.');
-      return next;
-    });
+    const exists = bookmarkedMemoIds.includes(memoId);
+    setBookmarkedMemoIds((prev) =>
+      prev.includes(memoId) ? prev.filter((id) => id !== memoId) : [memoId, ...prev]
+    );
+    onShowToast?.(exists ? '메모 즐겨찾기를 해제했어요.' : '탐사 메모를 즐겨찾기에 저장했어요.');
   };
 
   const handleToggleBookmarkPlace = (placeId: string) => {
-    setBookmarkedPlaceIds((prev) => {
-      const exists = prev.includes(placeId);
-      const next = exists ? prev.filter((id) => id !== placeId) : [placeId, ...prev];
-      onShowToast?.(exists ? '장소 즐겨찾기를 해제했어요.' : '장소를 즐겨찾기에 추가했어요.');
-      return next;
-    });
+    const exists = bookmarkedPlaceIds.includes(placeId);
+    setBookmarkedPlaceIds((prev) =>
+      prev.includes(placeId) ? prev.filter((id) => id !== placeId) : [placeId, ...prev]
+    );
+    onShowToast?.(exists ? '장소 즐겨찾기를 해제했어요.' : '장소를 즐겨찾기에 추가했어요.');
   };
 
   const handleAddComment = (memoId: string, content: string) => {
@@ -1984,70 +1991,66 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
           </div>
         )}
 
-        {/* Floating "현 지도에서 다시 탐색" Button when user pans away from radarCenter */}
-        <AnimatePresence>
-          {showSearchHereButton && (
-            <motion.div
-              initial={{ opacity: 0, y: -8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.16 }}
-              className="flex justify-center mt-2 pointer-events-none"
-            >
-              <button
-                type="button"
-                onClick={handleSearchCurrentViewport}
-                className="pointer-events-auto h-9 px-3.5 rounded-full bg-[#202320] hover:bg-black text-white text-[12px] font-bold shadow-lg flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform"
+        {/* Row 3: Centered "현 지도에서 다시 탐색" + Right Floating Controls (non-overlapping) */}
+        <div className="relative px-3 mt-2 flex items-start justify-center pointer-events-none">
+          <AnimatePresence>
+            {showSearchHereButton && (
+              <motion.div
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.16 }}
+                className="pointer-events-auto"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>현 지도에서 다시 탐색</span>
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
+                <button
+                  type="button"
+                  onClick={handleSearchCurrentViewport}
+                  className="h-10 px-4 rounded-full bg-[#202320] hover:bg-black text-white text-[12px] font-bold shadow-lg flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>현 지도에서 다시 탐색</span>
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
-      {/* ========================================================
-          RIGHT FLOATING CONTROLS (Layers, GPS Locate)
-          ======================================================== */}
-      <div
-        className={`absolute right-3 z-20 flex flex-col gap-2 transition-all ${
-          locationPermissionDenied ? 'top-[158px]' : 'top-[112px]'
-        }`}
-      >
-        <button
-          type="button"
-          onClick={() => setIsLayerSheetOpen(true)}
-          className={`relative w-11 h-11 rounded-full bg-white/95 backdrop-blur-md shadow-md flex items-center justify-center text-[#202320] hover:bg-[#f4f5f4] cursor-pointer ${
-            hasActiveLayerCustomization
-              ? 'border-2 border-[#202320]'
-              : 'border border-[#e6e9e5]'
-          }`}
-          title="지도 레이어"
-          aria-label="지도 레이어"
-        >
-          <Layers className="w-5 h-5" />
-          {hasActiveLayerCustomization && (
-            <span className="absolute -bottom-1 px-1.5 py-[1px] rounded-full bg-[#202320] text-white text-[9px] font-bold leading-tight">
-              {mapLayer !== 'eco' ? TILE_SERVERS[mapLayer].label : '필터'}
-            </span>
-          )}
-        </button>
+          {/* Right Floating Controls (Layers, GPS Locate) */}
+          <div className="absolute right-3 top-0 flex flex-col gap-2 pointer-events-auto">
+            <button
+              type="button"
+              onClick={() => setIsLayerSheetOpen(true)}
+              className={`relative w-11 h-11 rounded-full bg-white/95 backdrop-blur-md shadow-md flex items-center justify-center text-[#202320] hover:bg-[#f4f5f4] cursor-pointer ${
+                hasActiveLayerCustomization
+                  ? 'border-2 border-[#202320]'
+                  : 'border border-[#e6e9e5]'
+              }`}
+              title="지도 레이어"
+              aria-label="지도 레이어"
+            >
+              <Layers className="w-5 h-5" />
+              {hasActiveLayerCustomization && (
+                <span className="absolute -bottom-1 px-1.5 py-[1px] rounded-full bg-[#202320] text-white text-[9px] font-bold leading-tight">
+                  {mapLayer !== 'eco' ? TILE_SERVERS[mapLayer].label : '필터'}
+                </span>
+              )}
+            </button>
 
-        <button
-          type="button"
-          onClick={handleLocateUser}
-          disabled={isLocatingUser}
-          className={`w-11 h-11 rounded-full bg-white/95 backdrop-blur-md shadow-md flex items-center justify-center hover:bg-[#f4f5f4] cursor-pointer ${
-            radarCenter.id === 'user-current-gps'
-              ? 'border-2 border-[#6d8911] text-[#6d8911]'
-              : 'border border-[#e6e9e5] text-[#202320]'
-          }`}
-          title="내 위치"
-          aria-label="내 위치"
-        >
-          <Crosshair className={`w-5 h-5 ${isLocatingUser ? 'animate-spin text-[#6d8911]' : ''}`} />
-        </button>
+            <button
+              type="button"
+              onClick={handleLocateUser}
+              disabled={isLocatingUser}
+              className={`w-11 h-11 rounded-full bg-white/95 backdrop-blur-md shadow-md flex items-center justify-center hover:bg-[#f4f5f4] cursor-pointer ${
+                radarCenter.id === 'user-current-gps'
+                  ? 'border-2 border-[#6d8911] text-[#6d8911]'
+                  : 'border border-[#e6e9e5] text-[#202320]'
+              }`}
+              title="내 위치"
+              aria-label="내 위치"
+            >
+              <Crosshair className={`w-5 h-5 ${isLocatingUser ? 'animate-spin text-[#6d8911]' : ''}`} />
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Bottom-Left Thumb-Zone Zoom +/- Control */}
@@ -2212,12 +2215,12 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
 
                     <div className="flex items-center gap-1.5 shrink-0 ml-auto">
                       {pinDeck.length > 1 && activePinDeckIndex >= 0 && (
-                        <div className="flex items-center bg-[#f4f5f4] rounded-xl h-9 px-1">
+                        <div className="flex items-center bg-[#f4f5f4] rounded-xl h-10 px-0.5">
                           <button
                             type="button"
                             onClick={() => handleStepPin(-1)}
                             aria-label="이전 기록"
-                            className="w-7 h-7 rounded-lg flex items-center justify-center text-[#202320] hover:bg-white cursor-pointer"
+                            className="w-9 h-9 rounded-lg flex items-center justify-center text-[#202320] hover:bg-white cursor-pointer"
                           >
                             <ChevronLeft className="w-4 h-4" />
                           </button>
@@ -2228,7 +2231,7 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
                             type="button"
                             onClick={() => handleStepPin(1)}
                             aria-label="다음 기록"
-                            className="w-7 h-7 rounded-lg flex items-center justify-center text-[#202320] hover:bg-white cursor-pointer"
+                            className="w-9 h-9 rounded-lg flex items-center justify-center text-[#202320] hover:bg-white cursor-pointer"
                           >
                             <ChevronRight className="w-4 h-4" />
                           </button>
@@ -2241,7 +2244,7 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
                           setActiveMemoDetailId(selectedPinMemo.id);
                           setSelectedPinMemo(null);
                         }}
-                        className="h-9 px-3 rounded-xl bg-[#202320] text-white text-[12px] font-bold hover:bg-black transition-colors cursor-pointer whitespace-nowrap"
+                        className="h-10 px-3.5 rounded-xl bg-[#202320] text-white text-[12px] font-bold hover:bg-black transition-colors cursor-pointer whitespace-nowrap"
                       >
                         자세히 보기
                       </button>
@@ -2338,12 +2341,12 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
                     </span>
                     <div className="flex items-center gap-1.5 shrink-0">
                       {pinDeck.length > 1 && activePinDeckIndex >= 0 && (
-                        <div className="flex items-center bg-[#f4f5f4] rounded-xl h-9 px-1">
+                        <div className="flex items-center bg-[#f4f5f4] rounded-xl h-10 px-0.5">
                           <button
                             type="button"
                             onClick={() => handleStepPin(-1)}
                             aria-label="이전 기록"
-                            className="w-7 h-7 rounded-lg flex items-center justify-center text-[#202320] hover:bg-white cursor-pointer"
+                            className="w-9 h-9 rounded-lg flex items-center justify-center text-[#202320] hover:bg-white cursor-pointer"
                           >
                             <ChevronLeft className="w-4 h-4" />
                           </button>
@@ -2354,7 +2357,7 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
                             type="button"
                             onClick={() => handleStepPin(1)}
                             aria-label="다음 기록"
-                            className="w-7 h-7 rounded-lg flex items-center justify-center text-[#202320] hover:bg-white cursor-pointer"
+                            className="w-9 h-9 rounded-lg flex items-center justify-center text-[#202320] hover:bg-white cursor-pointer"
                           >
                             <ChevronRight className="w-4 h-4" />
                           </button>
@@ -2363,7 +2366,7 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onSelectSpecimen(selectedPinSpecimen)}
-                        className="h-9 px-3.5 rounded-xl bg-[#202320] text-white text-[13px] font-bold hover:bg-black transition-colors cursor-pointer whitespace-nowrap"
+                        className="h-10 px-3.5 rounded-xl bg-[#202320] text-white text-[13px] font-bold hover:bg-black transition-colors cursor-pointer whitespace-nowrap"
                       >
                         자세히 보기
                       </button>
@@ -2457,12 +2460,12 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
                     </span>
                     <div className="flex items-center gap-1.5 shrink-0">
                       {pinDeck.length > 1 && activePinDeckIndex >= 0 && (
-                        <div className="flex items-center bg-[#f4f5f4] rounded-xl h-9 px-1">
+                        <div className="flex items-center bg-[#f4f5f4] rounded-xl h-10 px-0.5">
                           <button
                             type="button"
                             onClick={() => handleStepPin(-1)}
                             aria-label="이전 기록"
-                            className="w-7 h-7 rounded-lg flex items-center justify-center text-[#202320] hover:bg-white cursor-pointer"
+                            className="w-9 h-9 rounded-lg flex items-center justify-center text-[#202320] hover:bg-white cursor-pointer"
                           >
                             <ChevronLeft className="w-4 h-4" />
                           </button>
@@ -2473,7 +2476,7 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
                             type="button"
                             onClick={() => handleStepPin(1)}
                             aria-label="다음 기록"
-                            className="w-7 h-7 rounded-lg flex items-center justify-center text-[#202320] hover:bg-white cursor-pointer"
+                            className="w-9 h-9 rounded-lg flex items-center justify-center text-[#202320] hover:bg-white cursor-pointer"
                           >
                             <ChevronRight className="w-4 h-4" />
                           </button>
@@ -2482,7 +2485,7 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleOpenMemoFromPublicEntry(selectedPinPublicEntry)}
-                        className="h-9 px-3 rounded-xl bg-[#202320] text-white text-[12px] font-bold hover:bg-black transition-colors cursor-pointer whitespace-nowrap"
+                        className="h-10 px-3.5 rounded-xl bg-[#202320] text-white text-[12px] font-bold hover:bg-black transition-colors cursor-pointer whitespace-nowrap"
                       >
                         메모 보기
                       </button>
@@ -2556,14 +2559,28 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
                         }`}
                   </p>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setSheetMode('expanded')}
-                  aria-label="기록 목록 펼치기"
-                  className="w-9 h-9 rounded-full text-[#8c948a] hover:text-[#202320] hover:bg-[#f4f5f4] flex items-center justify-center shrink-0 cursor-pointer"
-                >
-                  <ChevronUp className="w-5 h-5" />
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {totalVisibleRecordsCount === 0 && (hasActiveFilter || !showMySpecimenPins || !showOtherExplorerPins || !showCommunityMemos) && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleResetMapFilters();
+                      }}
+                      className="h-9 px-3 rounded-full bg-[#f4f5f4] hover:bg-[#e6e9e5] text-[12px] font-bold text-[#202320] cursor-pointer whitespace-nowrap"
+                    >
+                      필터 초기화
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSheetMode('expanded')}
+                    aria-label="기록 목록 펼치기"
+                    className="w-11 h-11 rounded-full text-[#8c948a] hover:text-[#202320] hover:bg-[#f4f5f4] flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <ChevronUp className="w-5 h-5" />
+                  </button>
+                </div>
               </div>
             ) : (
               /* Expanded List Sheet */
@@ -2575,17 +2592,42 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
                   onPointerDown={(e) => handleSheetDragStart(e.clientY)}
                   onPointerUp={(e) => handleSheetDragEnd(e.clientY)}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h3 className="text-[19px] font-bold text-[#202320] leading-tight truncate tabular-nums">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-[18px] sm:text-[19px] font-bold text-[#202320] leading-tight truncate tabular-nums min-w-0 flex-1">
                         {effectiveQuery.trim()
                           ? `'${effectiveQuery.trim()}' 결과 ${totalVisibleRecordsCount}개`
                           : selectedMapCategory === 'all'
                           ? `탐험 기록 ${totalVisibleRecordsCount}개`
                           : `${selectedCategoryObj.label} 기록 ${totalVisibleRecordsCount}개`}
                       </h3>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {effectiveQuery.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleQueryChange('');
+                              setSheetMode('collapsed');
+                            }}
+                            className="h-9 px-2.5 rounded-lg bg-[#f4f5f4] hover:bg-[#e6e9e5] text-[11px] font-semibold text-[#626961] hover:text-[#202320] cursor-pointer whitespace-nowrap"
+                          >
+                            초기화
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setSheetMode('collapsed')}
+                          aria-label="목록 접기"
+                          className="w-10 h-10 -mr-1 rounded-full text-[#8c948a] hover:text-[#202320] hover:bg-[#f4f5f4] flex items-center justify-center shrink-0 cursor-pointer"
+                        >
+                          <ChevronDown className="w-5 h-5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
                       {effectiveQuery.trim() ? (
-                        <p className="text-[12px] text-[#8c948a] mt-0.5 tabular-nums truncate">
+                        <p className="text-[12px] text-[#8c948a] tabular-nums truncate min-w-0 flex-1">
                           {matchingHotspotsForQuery.length > 0
                             ? `장소 ${matchingHotspotsForQuery.length}곳 · 지도 기록 ${totalVisibleRecordsCount}개`
                             : `지도 기록 ${totalVisibleRecordsCount}개`}
@@ -2594,32 +2636,18 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setActivePlaceDetail(radarCenter)}
-                          className="text-[12px] text-[#8c948a] mt-0.5 flex items-center gap-1 hover:text-[#202320] cursor-pointer tabular-nums"
+                          className="text-[12px] text-[#8c948a] flex items-center gap-1 hover:text-[#202320] cursor-pointer tabular-nums truncate min-w-0 flex-1 text-left"
                         >
-                          <span>
+                          <span className="truncate">
                             {radarCenter.name} · 2km 내 {nearbyRecordsCount}개
                           </span>
                         </button>
                       )}
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {effectiveQuery.trim() && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            handleQueryChange('');
-                            setSheetMode('collapsed');
-                          }}
-                          className="px-2 py-1 text-[11px] font-semibold text-[#626961] hover:text-[#202320] cursor-pointer"
-                        >
-                          초기화
-                        </button>
-                      )}
-                      <div className="flex items-center bg-[#f4f5f4] rounded-lg p-0.5 text-[11px] font-semibold">
+                      <div className="flex items-center bg-[#f4f5f4] rounded-lg p-0.5 text-[11px] font-semibold shrink-0 whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => setSheetSortMode('distance')}
-                          className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
+                          className={`px-2.5 py-1.5 rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                             sheetSortMode === 'distance' ? 'bg-white text-[#202320] shadow-2xs' : 'text-[#626961]'
                           }`}
                         >
@@ -2628,7 +2656,7 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setSheetSortMode('latest')}
-                          className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
+                          className={`px-2.5 py-1.5 rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                             sheetSortMode === 'latest' ? 'bg-white text-[#202320] shadow-2xs' : 'text-[#626961]'
                           }`}
                         >
@@ -3336,6 +3364,7 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
         locationPermissionDenied={locationPermissionDenied}
         onRequestLocationPermission={handleLocateUser}
         showCommunity={showCommunity}
+        onShowToast={onShowToast}
       />
     </div>
   );

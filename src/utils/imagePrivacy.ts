@@ -4,7 +4,7 @@
  * before storing or sharing user-uploaded wildlife photos (under-14 safe).
  */
 
-export async function stripExifFromImageFile(file: File, maxDimension = 1600): Promise<string> {
+export async function stripExifFromImageFile(file: File, maxDimension = 1600, quality = 0.9): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Failed to read image file'));
@@ -40,7 +40,7 @@ export async function stripExifFromImageFile(file: File, maxDimension = 1600): P
 
           // Re-drawing onto Canvas produces a clean pixel bitmap with zero EXIF/GPS headers
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          const cleanDataUrl = canvas.toDataURL('image/jpeg', 0.9);
+          const cleanDataUrl = canvas.toDataURL('image/jpeg', quality);
           resolve(cleanDataUrl);
         } catch {
           resolve(rawDataUrl);

@@ -251,23 +251,23 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
                   모아 보세요
                 </h2>
                 <p className="text-[13px] text-[#8c948a] tabular-nums">
-                  지금 {collectedFreeCount} / {slotSummary.totalFreeSlots}칸을 모았어요. 칸 제한 없이 계속 모을 수 있어요.
+                  {collectedFreeCount} / {slotSummary.totalFreeSlots}칸 사용 중 · 제한 없이 무제한 확장
                 </p>
               </div>
 
               {/* Benefit Bullets with Lime Dots */}
               <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-[13px] font-semibold text-[#202320]">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <span className="w-2 h-2 rounded-full bg-[#c4eb43] shrink-0" />
-                  <span>도감 칸 무제한</span>
+                  <span className="break-keep">도감 칸 무제한</span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <span className="w-2 h-2 rounded-full bg-[#c4eb43] shrink-0" />
-                  <span>척척박사 하루 30개</span>
+                  <span className="break-keep">척척박사 하루 30개</span>
                 </div>
-                <div className="flex items-center gap-2 col-span-2">
+                <div className="flex items-center gap-2 col-span-2 min-w-0">
                   <span className="w-2 h-2 rounded-full bg-[#c4eb43] shrink-0" />
-                  <span>원본 사진 + Live</span>
+                  <span className="break-keep">원본 사진 + Live</span>
                 </div>
               </div>
 
@@ -292,8 +292,8 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
                       }`}
                     />
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[15px] font-bold text-[#202320]">연간 구독</span>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[15px] font-bold text-[#202320] whitespace-nowrap">연간 구독</span>
                         <span className="px-2 py-0.5 rounded-full bg-[#c4eb43] text-[#202320] text-[11px] font-bold whitespace-nowrap">
                           27% 할인
                         </span>
@@ -325,8 +325,8 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
                       }`}
                     />
                     <div className="min-w-0">
-                      <span className="text-[15px] font-bold text-[#202320] block">월 구독</span>
-                      <p className="text-[12px] text-[#8c948a] mt-0.5">언제든 해지할 수 있어요</p>
+                      <span className="text-[15px] font-bold text-[#202320] block whitespace-nowrap">월 구독</span>
+                      <p className="text-[12px] text-[#8c948a] mt-0.5 break-keep">언제든 해지할 수 있어요</p>
                     </div>
                   </div>
                   <span className="text-[15px] font-bold text-[#202320] whitespace-nowrap tabular-nums shrink-0">
@@ -353,8 +353,8 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
                       }`}
                     />
                     <div className="min-w-0">
-                      <span className="text-[15px] font-bold text-[#202320] block">영구 이용권</span>
-                      <p className="text-[12px] text-[#8c948a] mt-0.5">출시 기념 한정 · 한 번 결제로 평생</p>
+                      <span className="text-[15px] font-bold text-[#202320] block whitespace-nowrap">영구 이용권</span>
+                      <p className="text-[12px] text-[#8c948a] mt-0.5 break-keep">출시 기념 한정 · 한 번 결제로 평생</p>
                     </div>
                   </div>
                   <span className="text-[15px] font-bold text-[#202320] whitespace-nowrap tabular-nums shrink-0">
@@ -375,10 +375,10 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
                       <Gift className="w-5 h-5" />
                     </div>
                     <div className="min-w-0">
-                      <p className="text-[13px] font-bold text-[#202320] truncate">
-                        출시 이벤트 · 친구 초대하고 +1칸 받기
+                      <p className="text-[13px] font-bold text-[#202320] break-keep">
+                        친구 초대하고 무료 +1칸 받기
                       </p>
-                      <p className="text-[12px] text-[#555c54] mt-0.5 tabular-nums">
+                      <p className="text-[12px] text-[#555c54] mt-0.5 tabular-nums break-keep">
                         나도 친구도 +1칸 · 남은 초대 {slotSummary.remainingInvites}명
                       </p>
                     </div>
@@ -433,12 +433,10 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
 
               <div className="space-y-1.5 px-2">
                 <h3 className="text-[22px] font-bold text-[#202320] tracking-tight">
-                  이제 도감 칸 제한이 없어요
+                  무제한 도감이 열렸어요!
                 </h3>
                 <p className="text-[13px] text-[#555c54] leading-relaxed">
-                  지금부터 촬영하는 모든 생물은 원본 · Live 포토로 저장되고
-                  <br />
-                  도감 칸 제한 없이 영구적으로 소장할 수 있습니다.
+                  원본과 Live 포토가 자동 저장되며, 모은 도감은 평생 보관돼요.
                 </p>
                 <div className="pt-3">
                   <span className="inline-block px-3.5 py-1.5 bg-[#f4fbdd] border border-[#c4eb43] text-[#6d8911] rounded-full text-[12px] font-bold">
@@ -469,9 +467,9 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
         {isCancelModalOpen && (
           <div className="absolute inset-0 z-70 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
             <div className="bg-white rounded-[24px] p-6 max-w-xs w-full text-center space-y-4 border border-[#e6e9e5] shadow-2xl">
-              <h4 className="text-[16px] font-bold text-[#202320]">정말 구독을 해지하시겠어요?</h4>
+              <h4 className="text-[16px] font-bold text-[#202320]">구독을 해지하시겠어요?</h4>
               <p className="text-[13px] text-[#555c54] leading-relaxed tabular-nums">
-                구독을 해지하시면 무료 회원({slotSummary.totalFreeSlots}칸 제한)으로 전환됩니다. 이미 모은 도감은 평생 보존돼요.
+                무료({slotSummary.totalFreeSlots}칸)로 전환되며, 이미 모은 도감은 평생 안전하게 보관돼요.
               </p>
               <div className="space-y-2 pt-1">
                 <button

@@ -2,7 +2,7 @@ import React, { useState, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Specimen, UserStats, SpecimenCategory } from '../types';
 import { SPECIES_ECOLOGY_ENCYCLOPEDIA } from '../data/hotspots';
-import { formatSpeciesDisplayName } from '../utils/speciesNameHelper';
+import { formatSpeciesDisplayName, getSpeciesPrimaryName } from '../utils/speciesNameHelper';
 
 interface GestureArchiveCollectionProps {
   specimens: Specimen[];
@@ -752,14 +752,17 @@ export const GestureArchiveCollection: React.FC<GestureArchiveCollectionProps> =
             </div>
 
             <div className="bg-gradient-to-b from-[#eaede9] to-[#d7dbd5] px-2.5 py-2.5 text-center border-t border-black/5">
-              <h4 className="text-[14px] font-bold text-[#202320] truncate leading-tight">
+              <h4 className={`text-[14px] font-bold text-[#202320] truncate leading-tight ${userStats?.taxonomyDisplayMode === 'scientific_first' ? 'italic' : ''}`}>
                 {formatSpeciesDisplayName(sp, {
                   language: userStats?.language,
                   showEnglishNameWithLocal: userStats?.showEnglishNameWithLocal,
+                  taxonomyDisplayMode: userStats?.taxonomyDisplayMode,
                 })}
               </h4>
-              <p className="text-[11px] font-semibold text-[#626961] tabular-nums mt-0.5 tracking-tight">
-                {displayNo}
+              <p className="text-[11px] font-semibold text-[#626961] tabular-nums mt-0.5 tracking-tight truncate">
+                {userStats?.taxonomyDisplayMode === 'scientific_first'
+                  ? getSpeciesPrimaryName(sp, userStats?.language)
+                  : displayNo}
               </p>
             </div>
           </div>
@@ -776,22 +779,30 @@ export const GestureArchiveCollection: React.FC<GestureArchiveCollectionProps> =
 
             <div className="min-w-0 flex-1">
               <div className="flex items-baseline justify-between gap-1">
-                <span className="text-xs font-bold text-stone-900 truncate">
-                  {sp.koreanName}
+                <span className={`text-xs font-bold text-stone-900 truncate ${userStats?.taxonomyDisplayMode === 'scientific_first' ? 'italic' : ''}`}>
+                  {formatSpeciesDisplayName(sp, {
+                    language: userStats?.language,
+                    showEnglishNameWithLocal: userStats?.showEnglishNameWithLocal,
+                    taxonomyDisplayMode: userStats?.taxonomyDisplayMode,
+                  })}
                 </span>
-                <span className="text-[9px] font-mono text-stone-400 shrink-0">
+                <span className="text-[10px] font-semibold text-stone-400 tabular-nums shrink-0">
                   {sp.number || '#001'}
                 </span>
               </div>
-              <div className="flex items-center gap-2 text-[10px] font-mono text-stone-500 truncate mt-0.5">
-                <span className="italic truncate">{sp.scientificName}</span>
+              <div className="flex items-center gap-1.5 text-[11px] text-stone-500 truncate mt-0.5">
+                <span className={userStats?.taxonomyDisplayMode === 'scientific_first' ? 'truncate' : 'italic truncate'}>
+                  {userStats?.taxonomyDisplayMode === 'scientific_first'
+                    ? getSpeciesPrimaryName(sp, userStats?.language)
+                    : sp.scientificName}
+                </span>
                 <span>·</span>
-                <span className="shrink-0 uppercase">{sp.category}</span>
+                <span className="shrink-0 font-medium">{getCategoryDisplayLabel(sp.category)}</span>
               </div>
             </div>
 
-            <div className="text-right font-mono text-[9px] text-stone-400 shrink-0">
-              <span>{sp.observations?.[0]?.date?.slice(5) || '10.21'}</span>
+            <div className="text-right text-[10px] font-medium text-stone-400 tabular-nums shrink-0">
+              <span>{sp.observations?.[0]?.date ? sp.observations[0].date.slice(5) : '기록됨'}</span>
             </div>
           </div>
         )}
@@ -847,14 +858,20 @@ export const GestureArchiveCollection: React.FC<GestureArchiveCollectionProps> =
         </div>
 
         <div className="w-full text-center mt-1 px-0.5">
-          <div className="text-[10px] font-mono text-stone-400 font-bold uppercase tracking-tight truncate">
+          <div className="text-[10px] text-[#8c948a] font-semibold tabular-nums tracking-tight truncate">
             {sp.number || `NO.${(idx + 1).toString().padStart(3, '0')}`}
           </div>
-          <div className="text-[11px] font-bold text-stone-900 truncate leading-tight mt-0.5">
-            {sp.koreanName}
+          <div className={`text-[11px] font-bold text-stone-900 truncate leading-tight mt-0.5 ${userStats?.taxonomyDisplayMode === 'scientific_first' ? 'italic' : ''}`}>
+            {formatSpeciesDisplayName(sp, {
+              language: userStats?.language,
+              showEnglishNameWithLocal: userStats?.showEnglishNameWithLocal,
+              taxonomyDisplayMode: userStats?.taxonomyDisplayMode,
+            })}
           </div>
-          <div className="text-[9px] font-mono text-stone-500 italic truncate opacity-80 mt-0.5">
-            {sp.scientificName}
+          <div className={`text-[10px] text-[#8c948a] truncate mt-0.5 ${userStats?.taxonomyDisplayMode === 'scientific_first' ? '' : 'italic'}`}>
+            {userStats?.taxonomyDisplayMode === 'scientific_first'
+              ? getSpeciesPrimaryName(sp, userStats?.language)
+              : sp.scientificName}
           </div>
         </div>
       </motion.div>
@@ -908,17 +925,18 @@ export const GestureArchiveCollection: React.FC<GestureArchiveCollectionProps> =
             transition={{ type: 'spring', stiffness: 420, damping: 32, mass: 0.8 }}
             className="mx-4 mb-5 p-4 rounded-[26px] bg-stone-950 text-white shadow-2xl border border-stone-800"
           >
-            <div className="flex items-center justify-between pb-3 border-b border-stone-800 text-[10px] font-mono tracking-wider">
+            <div className="flex items-center justify-between pb-3 border-b border-stone-800 text-xs">
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span className="font-bold text-white uppercase">흡착 분할 비교 모드 (DOCKED MATRIX)</span>
+                <span className="font-bold text-white">표본 나란히 비교</span>
               </div>
               <button
                 type="button"
                 onClick={() => setDockedPair(null)}
-                className="px-2.5 py-1 rounded-full bg-stone-800 hover:bg-stone-700 text-stone-300 font-mono text-[9px] cursor-pointer"
+                className="min-h-[36px] px-3 rounded-full bg-stone-800 hover:bg-stone-700 text-stone-200 font-semibold text-xs cursor-pointer transition-colors"
+                aria-label="비교 모드 닫기"
               >
-                UNSNAP
+                닫기
               </button>
             </div>
 
@@ -932,34 +950,37 @@ export const GestureArchiveCollection: React.FC<GestureArchiveCollectionProps> =
                     <div className="aspect-square w-full rounded-2xl overflow-hidden bg-stone-900 border border-stone-800">
                       <img
                         src={sp.originalImage || sp.stickerImage}
-                        alt=""
+                        alt={sp.koreanName}
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
                     </div>
                     <div>
-                      <span className="text-[9px] font-mono text-stone-500 block">
+                      <span className="text-[10px] text-stone-400 font-semibold tabular-nums block">
                         {sp.number || '#001'}
                       </span>
                       <h4 className="text-sm font-bold text-white leading-tight">
-                        {sp.koreanName}
+                        {formatSpeciesDisplayName(sp, {
+                          language: userStats?.language,
+                          showEnglishNameWithLocal: userStats?.showEnglishNameWithLocal,
+                        })}
                       </h4>
-                      <p className="text-[10px] font-mono text-stone-400 italic truncate">
+                      <p className="text-[11px] text-stone-400 italic truncate">
                         {sp.scientificName}
                       </p>
                     </div>
-                    <div className="text-[10px] font-mono space-y-1 pt-1 border-t border-stone-800 text-stone-300">
-                      <div className="flex justify-between">
-                        <span className="text-stone-500">CATEGORY:</span>
-                        <span className="uppercase">{sp.category}</span>
+                    <div className="text-[11px] space-y-1 pt-1.5 border-t border-stone-800 text-stone-300">
+                      <div className="flex justify-between gap-2">
+                        <span className="text-stone-400">분류</span>
+                        <span>{getCategoryDisplayLabel(sp.category)}</span>
                       </div>
-                      <div className="flex justify-between">
-                        <span className="text-stone-500">HABITAT:</span>
-                        <span className="truncate max-w-[80px]">{sp.habitatType || '야외'}</span>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-stone-400">서식지</span>
+                        <span className="truncate max-w-[85px]">{sp.habitatType || '야외'}</span>
                       </div>
-                      <div className="flex justify-between">
-                        <span className="text-stone-500">SCALE:</span>
-                        <span className="truncate max-w-[80px]">{eco?.size || '표준 크기'}</span>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-stone-400">크기</span>
+                        <span className="truncate max-w-[85px]">{eco?.size || '표준 크기'}</span>
                       </div>
                     </div>
                   </div>
@@ -975,34 +996,37 @@ export const GestureArchiveCollection: React.FC<GestureArchiveCollectionProps> =
                     <div className="aspect-square w-full rounded-2xl overflow-hidden bg-stone-900 border border-stone-800">
                       <img
                         src={sp.originalImage || sp.stickerImage}
-                        alt=""
+                        alt={sp.koreanName}
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
                     </div>
                     <div>
-                      <span className="text-[9px] font-mono text-stone-500 block">
+                      <span className="text-[10px] text-stone-400 font-semibold tabular-nums block">
                         {sp.number || '#002'}
                       </span>
                       <h4 className="text-sm font-bold text-white leading-tight">
-                        {sp.koreanName}
+                        {formatSpeciesDisplayName(sp, {
+                          language: userStats?.language,
+                          showEnglishNameWithLocal: userStats?.showEnglishNameWithLocal,
+                        })}
                       </h4>
-                      <p className="text-[10px] font-mono text-stone-400 italic truncate">
+                      <p className="text-[11px] text-stone-400 italic truncate">
                         {sp.scientificName}
                       </p>
                     </div>
-                    <div className="text-[10px] font-mono space-y-1 pt-1 border-t border-stone-800 text-stone-300">
-                      <div className="flex justify-between">
-                        <span className="text-stone-500">CATEGORY:</span>
-                        <span className="uppercase">{sp.category}</span>
+                    <div className="text-[11px] space-y-1 pt-1.5 border-t border-stone-800 text-stone-300">
+                      <div className="flex justify-between gap-2">
+                        <span className="text-stone-400">분류</span>
+                        <span>{getCategoryDisplayLabel(sp.category)}</span>
                       </div>
-                      <div className="flex justify-between">
-                        <span className="text-stone-500">HABITAT:</span>
-                        <span className="truncate max-w-[80px]">{sp.habitatType || '야외'}</span>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-stone-400">서식지</span>
+                        <span className="truncate max-w-[85px]">{sp.habitatType || '야외'}</span>
                       </div>
-                      <div className="flex justify-between">
-                        <span className="text-stone-500">SCALE:</span>
-                        <span className="truncate max-w-[80px]">{eco?.size || '표준 크기'}</span>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-stone-400">크기</span>
+                        <span className="truncate max-w-[85px]">{eco?.size || '표준 크기'}</span>
                       </div>
                     </div>
                   </div>
@@ -1069,7 +1093,7 @@ export const GestureArchiveCollection: React.FC<GestureArchiveCollectionProps> =
                       if (onOpenCategoryDetail) onOpenCategoryDetail(targetCatId as SpecimenCategory);
                       else onSelectCategory?.(targetCatId as SpecimenCategory);
                     }}
-                    className="text-xs font-semibold text-[#8c948a] hover:text-[#202320] flex items-center gap-0.5 cursor-pointer shrink-0 transition-colors"
+                    className="min-h-[36px] px-2 py-1 -mr-2 rounded-lg text-xs font-semibold text-[#8c948a] hover:text-[#202320] hover:bg-[#f4f5f4] flex items-center gap-0.5 cursor-pointer shrink-0 transition-colors"
                   >
                     <span>자세히</span>
                     <span aria-hidden>›</span>

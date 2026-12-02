@@ -1674,7 +1674,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   필요할 때 하나씩<br />물어볼게요
                 </h2>
                 <p className="text-[13px] text-[#626961] mt-2 leading-relaxed">
-                  권한은 기능을 처음 쓸 때 요청해요. 거부해도 기본 기능은 쓸 수 있어요
+                  해당 기능 사용 시 요청해요 · 거부해도 기본 이용 가능
                 </p>
               </div>
 
@@ -1688,7 +1688,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                       카메라 <span className="text-[#ff5100]">(필수)</span>
                     </p>
                     <p className="text-[13px] text-[#8c948a] mt-0.5">
-                      촬영하면 생물 이름을 바로 알려드려요
+                      즉시 생물 식별 · 도감 등록
                     </p>
                   </div>
                 </div>
@@ -1700,7 +1700,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   <div>
                     <p className="text-[15px] font-bold text-[#202320]">사진 (선택)</p>
                     <p className="text-[13px] text-[#8c948a] mt-0.5">
-                      앨범의 사진으로도 이름을 알아낼 수 있어요
+                      앨범 사진 불러오기 · 도감 저장
                     </p>
                   </div>
                 </div>
@@ -1712,7 +1712,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   <div>
                     <p className="text-[15px] font-bold text-[#202320]">위치 정보 (선택)</p>
                     <p className="text-[13px] text-[#8c948a] mt-0.5">
-                      관찰 장소를 기록하고 탐험맵을 보여드려요
+                      발견 장소 기록 · 탐험맵 표시
                     </p>
                   </div>
                 </div>
@@ -1724,7 +1724,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   <div>
                     <p className="text-[15px] font-bold text-[#202320]">알림 (선택)</p>
                     <p className="text-[13px] text-[#8c948a] mt-0.5">
-                      뱃지·출석·댓글 소식을 알려드려요
+                      뱃지 해금 · 출석 · 댓글 소식
                     </p>
                   </div>
                 </div>
@@ -1808,11 +1808,11 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 referralInput.trim() &&
                 isValidReferralCodeFormat(referralInput.trim()) ? (
                   <p className="text-[12px] font-semibold text-[#6d8911] pt-1 border-t border-[#f4f5f4]">
-                    초대 이벤트 적용 중 · 첫 생물 1종을 기록하면 +1칸이 열려요
+                    초대 혜택 적용 중 · 첫 기록 시 +1칸 추가
                   </p>
                 ) : (
                   <p className="text-[12px] text-[#8c948a] pt-1 border-t border-[#f4f5f4]">
-                    가입 혜택 무료 10칸 · 나의 도감 상단에서 진행 현황을 확인할 수 있어요
+                    가입 혜택 무료 10칸 · 첫 생물 포착 시 바로 채워져요
                   </p>
                 )}
               </div>

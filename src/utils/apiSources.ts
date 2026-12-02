@@ -116,7 +116,7 @@ export const API_SOURCES = {
     tag: "Gemini Vision AI",
     shortTag: "Gemini Vision",
     fullLabel: "Google Gemini Multimodal Vision API · Global Bio-Aesthetics Engine",
-    sourceName: "Google Gemini 2.5 Flash Multimodal Vision Real-time Composition Analysis",
+    sourceName: "Google Gemini Multimodal Vision Real-time Composition Analysis",
     lastUpdated: "실시간 비전 분석",
   },
 } as const;

@@ -234,6 +234,7 @@ export const ReportView: React.FC<ReportViewProps> = ({
     {
       id: 'q1',
       title: '오늘의 첫 포착',
+      caption: `1종 기록 · ${Math.min(1, collectedList.length)}/1`,
       reward: '+10 XP',
       done: collectedList.length > 0,
       onAction: onOpenLens,
@@ -241,7 +242,8 @@ export const ReportView: React.FC<ReportViewProps> = ({
     },
     {
       id: 'q2',
-      title: '도감 기록 3종 모으기',
+      title: '도감 3종 컬렉션',
+      caption: `서로 다른 생물 · ${Math.min(3, collectedList.length)}/3종`,
       reward: '+10 XP',
       done: collectedList.length >= 3,
       onAction: onSwitchToCollection || onOpenLens,
@@ -249,7 +251,8 @@ export const ReportView: React.FC<ReportViewProps> = ({
     },
     {
       id: 'q3',
-      title: '이틀 이상 연속 탐험하기',
+      title: '연속 탐험 챌린지',
+      caption: `이틀 연속 기록 · ${Math.min(2, streakDays)}/2일`,
       reward: '+10 XP',
       done: streakDays >= 2,
       onAction: onOpenLens,
@@ -416,13 +419,14 @@ export const ReportView: React.FC<ReportViewProps> = ({
     });
 
     const matchedKeywords = capturedTagStats.filter((item) =>
-      item.tag.toLowerCase().includes(q)
+      (item.tag || '').toLowerCase().includes(q)
     );
 
     const matchedBadges = ALL_BADGES.filter(
       (b) =>
-        b.title.toLowerCase().includes(q) ||
-        b.description.toLowerCase().includes(q)
+        (b.title || '').toLowerCase().includes(q) ||
+        (b.desc || '').toLowerCase().includes(q) ||
+        (b.category || '').toLowerCase().includes(q)
     );
 
     return { matchedSpecimens, matchedKeywords, matchedBadges };
@@ -953,47 +957,47 @@ export const ReportView: React.FC<ReportViewProps> = ({
           </div>
 
           <div className="flex items-center justify-between text-xs gap-2">
-            <span className="font-bold text-[#202320] tabular-nums">
+            <span className="font-bold text-[#202320] tabular-nums shrink-0 whitespace-nowrap">
               {exp.toLocaleString()}{' '}
               <span className="font-semibold text-[#8c948a]">/ {nextTierXp.toLocaleString()} XP</span>
             </span>
-            <span className="font-semibold text-[#626961] tabular-nums truncate">
+            <span className="font-semibold text-[#626961] tabular-nums truncate min-w-0">
               {nextTierTitle ? `다음 단계 ${nextTierTitle} · Lv.${nextTierLevel}` : '최고 단계 · 에코마스터'}
             </span>
           </div>
         </button>
 
         {/* Core Ecological Summary Metrics Strip */}
-        <div className="bg-white rounded-[20px] border border-[#e6e9e5] grid grid-cols-3 divide-x divide-[#e6e9e5] py-3.5 text-center">
+        <div className="bg-white rounded-[20px] border border-[#e6e9e5] grid grid-cols-3 divide-x divide-[#e6e9e5] py-3 text-center">
           <button
             type="button"
             onClick={onSwitchToCollection}
-            className="px-2 hover:bg-[#fafbfa] transition-colors cursor-pointer"
+            className="min-h-[44px] min-w-0 px-2 py-0.5 hover:bg-[#fafbfa] transition-colors cursor-pointer flex flex-col items-center justify-center"
           >
-            <span className="text-[17px] font-bold text-[#202320] tabular-nums block">
+            <span className="text-[17px] font-bold text-[#202320] tabular-nums block whitespace-nowrap">
               {totalObservationLogsCount}회
             </span>
-            <span className="text-[11px] font-medium text-[#8c948a]">총 관찰 기록</span>
+            <span className="text-[11px] font-medium text-[#8c948a] whitespace-nowrap">총 관찰 기록</span>
           </button>
           <button
             type="button"
             onClick={onSwitchToCollection}
-            className="px-2 hover:bg-[#fafbfa] transition-colors cursor-pointer"
+            className="min-h-[44px] min-w-0 px-2 py-0.5 hover:bg-[#fafbfa] transition-colors cursor-pointer flex flex-col items-center justify-center"
           >
-            <span className="text-[17px] font-bold text-[#202320] tabular-nums block">
+            <span className="text-[17px] font-bold text-[#202320] tabular-nums block whitespace-nowrap">
               {activeCategoryCount} / 8개
             </span>
-            <span className="text-[11px] font-medium text-[#8c948a]">만난 분류군</span>
+            <span className="text-[11px] font-medium text-[#8c948a] whitespace-nowrap">만난 분류군</span>
           </button>
           <button
             type="button"
             onClick={onOpenQuestModal}
-            className="px-2 hover:bg-[#fafbfa] transition-colors cursor-pointer"
+            className="min-h-[44px] min-w-0 px-2 py-0.5 hover:bg-[#fafbfa] transition-colors cursor-pointer flex flex-col items-center justify-center"
           >
-            <span className="text-[17px] font-bold text-[#202320] tabular-nums block">
+            <span className="text-[17px] font-bold text-[#202320] tabular-nums block whitespace-nowrap">
               {unlockedBadgesCount} / {totalPolicyBadges}개
             </span>
-            <span className="text-[11px] font-medium text-[#8c948a]">획득 뱃지</span>
+            <span className="text-[11px] font-medium text-[#8c948a] whitespace-nowrap">획득 뱃지</span>
           </button>
         </div>
       </section>
@@ -1005,9 +1009,9 @@ export const ReportView: React.FC<ReportViewProps> = ({
         {/* Monthly Records Bar Chart */}
         <section className="space-y-3">
           <div>
-            <h3 className="text-[18px] font-bold text-[#202320]">월별 관찰 추이</h3>
+            <h3 className="text-[18px] font-bold text-[#202320]">월별 기록</h3>
             <p className="text-xs text-[#626961] mt-0.5 tabular-nums">
-              {currentMonth}월 {currentMonthCount}회 · 지난달보다 {monthDiffText} (막대를 누르면 월간 상세)
+              {currentMonth}월 {currentMonthCount}회 · 지난달 대비 {monthDiffText}
             </p>
           </div>
 
@@ -1064,8 +1068,8 @@ export const ReportView: React.FC<ReportViewProps> = ({
             <h3 className="text-[18px] font-bold text-[#202320]">분류 비중</h3>
             <p className="text-xs text-[#626961] mt-0.5 tabular-nums">
               {activeCategoryCount > 0
-                ? `${activeCategoryCount}개 분류에서 총 ${collectedList.length}종을 만났어요`
-                : '첫 생물을 포착하면 분류 비중이 표시돼요'}
+                ? `${activeCategoryCount}개 분류 · 총 ${collectedList.length}종`
+                : '첫 포착 시 분류 비중이 열려요'}
             </p>
           </div>
 
@@ -1126,9 +1130,9 @@ export const ReportView: React.FC<ReportViewProps> = ({
       {capturedTagStats.length > 0 && (
         <section className="space-y-3">
           <div>
-            <h3 className="text-[18px] font-bold text-[#202320]">자주 만난 생태 키워드 TOP5</h3>
+            <h3 className="text-[18px] font-bold text-[#202320]">자주 만난 특징 TOP5</h3>
             <p className="text-xs text-[#626961] mt-0.5">
-              서식지와 특징을 누르면 관련 생물을 모아볼 수 있어요
+              태그를 눌러 관련 도감을 모아 보세요
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -1183,10 +1187,10 @@ export const ReportView: React.FC<ReportViewProps> = ({
                 key={badge.id}
                 type="button"
                 onClick={() => setSelectedBadgeModal(badge)}
-                className="bg-white rounded-[20px] border border-[#e6e9e5] p-3 flex flex-col items-center text-center gap-1.5 hover:border-[#202320] transition-colors cursor-pointer"
+                className="min-w-0 bg-white rounded-[20px] border border-[#e6e9e5] p-3 flex flex-col items-center text-center gap-1.5 hover:border-[#202320] transition-colors cursor-pointer"
               >
                 <div
-                  className={`w-12 h-12 rounded-2xl flex items-center justify-center text-2xl border ${
+                  className={`w-12 h-12 rounded-2xl flex items-center justify-center text-2xl border shrink-0 ${
                     badge.isUnlocked
                       ? 'bg-[#f4fbdd] border-[#c4eb43]'
                       : 'bg-[#f4f5f4] border-[#e6e9e5]'
@@ -1198,7 +1202,7 @@ export const ReportView: React.FC<ReportViewProps> = ({
                   {badge.title}
                 </span>
                 {badge.isUnlocked ? (
-                  <span className="text-[11px] font-semibold text-[#6d8911] tabular-nums">
+                  <span className="text-[11px] font-semibold text-[#6d8911] tabular-nums whitespace-nowrap">
                     {getTierBadgeLabel(badge.tier)}
                   </span>
                 ) : (
@@ -1209,7 +1213,7 @@ export const ReportView: React.FC<ReportViewProps> = ({
                         style={{ width: `${Math.max(6, badge.progressPct)}%` }}
                       />
                     </div>
-                    <span className="block text-[10px] font-medium text-[#8c948a] tabular-nums">
+                    <span className="block text-[10px] font-medium text-[#8c948a] tabular-nums whitespace-nowrap">
                       {badge.currentProgress}/{badge.targetProgress}
                       {badge.progressUnit}
                     </span>
@@ -1237,14 +1241,19 @@ export const ReportView: React.FC<ReportViewProps> = ({
                 className="px-4 py-3.5 flex items-center justify-between gap-3"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-6 h-6 rounded-full bg-[#202320] text-white flex items-center justify-center shrink-0">
-                    <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                  <span className="w-6 h-6 rounded-full bg-[#202320] text-[#c4eb43] flex items-center justify-center shrink-0">
+                    <Check className="w-3.5 h-3.5 stroke-[2.75]" />
                   </span>
-                  <span className="text-[14px] font-medium text-[#8c948a] truncate">
-                    {q.title}
-                  </span>
+                  <div className="min-w-0">
+                    <span className="text-[14px] font-semibold text-[#8c948a] block truncate">
+                      {q.title}
+                    </span>
+                    <span className="text-[11px] text-[#a5aca4] block truncate tabular-nums">
+                      {q.caption}
+                    </span>
+                  </div>
                 </div>
-                <span className="text-xs font-semibold text-[#6d8911] shrink-0 tabular-nums whitespace-nowrap">
+                <span className="text-xs font-bold text-[#6d8911] shrink-0 tabular-nums whitespace-nowrap">
                   {q.reward} 완료
                 </span>
               </div>
@@ -1253,13 +1262,18 @@ export const ReportView: React.FC<ReportViewProps> = ({
                 key={q.id}
                 type="button"
                 onClick={q.onAction}
-                className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#fafbfa] transition-colors cursor-pointer min-h-[52px]"
+                className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#fafbfa] transition-colors cursor-pointer min-h-[56px]"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <span className="w-6 h-6 rounded-full border-2 border-dashed border-[#d2d7d1] shrink-0" />
-                  <span className="text-[14px] font-semibold text-[#202320] truncate">
-                    {q.title}
-                  </span>
+                  <div className="min-w-0">
+                    <span className="text-[14px] font-bold text-[#202320] block truncate">
+                      {q.title}
+                    </span>
+                    <span className="text-[11px] text-[#8c948a] block truncate tabular-nums">
+                      {q.caption}
+                    </span>
+                  </div>
                 </div>
                 <span className="text-xs font-bold text-[#202320] flex items-center gap-1 shrink-0 tabular-nums whitespace-nowrap">
                   <span>{q.reward}</span>
@@ -1336,7 +1350,7 @@ export const ReportView: React.FC<ReportViewProps> = ({
                 <span className="text-[11px] font-bold text-[#8c948a] block uppercase tracking-wide">TIP</span>
                 <p className="text-[13px] text-[#202320] leading-relaxed">
                   {selectedBadgeModal.isUnlocked
-                    ? '얻은 뱃지는 내 프로필과 보관함에서 언제든 다시 볼 수 있어요'
+                    ? '획득한 뱃지는 리포트와 뱃지함에서 언제든 자랑할 수 있어요.'
                     : selectedBadgeModal.tip}
                 </p>
               </div>
@@ -1478,7 +1492,7 @@ export const ReportView: React.FC<ReportViewProps> = ({
               <div className="flex items-center justify-between pb-3 border-b border-[#e6e9e5] shrink-0">
                 <div>
                   <h3 className="text-[18px] font-bold text-[#202320]">탐험가 유형 선택</h3>
-                  <p className="text-xs text-[#626961] mt-0.5">원하는 주 관찰 유형을 선택할 수 있어요</p>
+                  <p className="text-xs text-[#626961] mt-0.5">내 대표 칭호와 추천 도감이 맞춤 변경돼요</p>
                 </div>
                 <button
                   type="button"

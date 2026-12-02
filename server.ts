@@ -4,7 +4,7 @@ import crypto from "crypto";
 import fs from "fs";
 import { createServer as createViteServer } from "vite";
 import dotenv from "dotenv";
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 
 dotenv.config();
 
@@ -27,6 +27,83 @@ function getGemini(): GoogleGenAI | null {
     });
   }
   return geminiClient;
+}
+
+const PRIMARY_GEMINI_MODEL = "gemini-4-hydrogen";
+const FALLBACK_GEMINI_MODEL = "gemini-3.1-flash-lite";
+
+async function generateContentWithFallback(
+  ai: GoogleGenAI,
+  params: { contents: any; config?: any },
+  timeoutMs = 35000
+): Promise<any> {
+  const models = [PRIMARY_GEMINI_MODEL, FALLBACK_GEMINI_MODEL];
+  let lastError: any = null;
+
+  for (let i = 0; i < models.length; i++) {
+    const model = models[i];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const requestConfig = { ...(params.config || {}) };
+      if (!requestConfig.thinkingConfig) {
+        if (model.startsWith("gemini-4-")) {
+          requestConfig.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+        } else if (model === "gemini-3.1-flash-lite") {
+          requestConfig.thinkingConfig = { thinkingLevel: ThinkingLevel.MINIMAL };
+        }
+      }
+
+      const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Gemini request timed out on ${model}`)), timeoutMs);
+      });
+
+      return await Promise.race([
+        ai.models.generateContent({
+          model,
+          contents: params.contents,
+          config: requestConfig,
+        }),
+        timeoutPromise,
+      ]);
+    } catch (err: any) {
+      lastError = err;
+      const msg = String(err?.message || "");
+      const msgLower = msg.toLowerCase();
+      const status = err?.status || err?.code;
+      const shouldRetryNext =
+        i < models.length - 1 &&
+        (status === 429 ||
+          status === 404 ||
+          status === 500 ||
+          status === 502 ||
+          status === 503 ||
+          status === 504 ||
+          status === "RESOURCE_EXHAUSTED" ||
+          status === "NOT_FOUND" ||
+          status === "UNAVAILABLE" ||
+          status === "ETIMEDOUT" ||
+          err?.name === "AbortError" ||
+          msg.includes("429") ||
+          msg.includes("404") ||
+          msg.includes("503") ||
+          msg.includes("504") ||
+          msg.includes("quota") ||
+          msg.includes("RESOURCE_EXHAUSTED") ||
+          msg.includes("NOT_FOUND") ||
+          msgLower.includes("timed out") ||
+          msgLower.includes("timeout") ||
+          msgLower.includes("fetch failed") ||
+          msgLower.includes("econnreset"));
+      if (!shouldRetryNext) {
+        throw err;
+      }
+      console.warn(`[Gemini] ${model} unavailable (${status || msg.slice(0, 80)}), retrying with ${models[i + 1]}`);
+      await new Promise((r) => setTimeout(r, 400));
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+  throw lastError;
 }
 
 // In-memory Caches to optimize quota usage and avoid repeated API calls
@@ -195,100 +272,15 @@ app.get("/api/memos/share/:code", (req, res) => {
   });
 });
 
-// Stage 1: Fast Biological Identification (Gen Bio) endpoint
-app.post("/api/gen-bio-identify", async (req, res) => {
-  const { imageBase64, mimeType = "image/jpeg", hint = "", isLowQuality = false } = req.body || {};
-  const genBioUrl = process.env.GEN_BIO_API_URL?.trim();
-  const genBioKey = process.env.GEN_BIO_API_KEY?.trim();
 
-  if (!genBioUrl) {
-    return res.json({
-      success: true,
-      configured: false,
-      engine: "gen-bio-unconfigured",
-      shouldEscalateToGemini: true,
-      reason: "gen_bio_not_configured",
-    });
-  }
 
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4500);
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (genBioKey) {
-      headers["Authorization"] = `Bearer ${genBioKey}`;
-      headers["X-API-Key"] = genBioKey;
-    }
-
-    const upstream = await fetch(genBioUrl, {
-      method: "POST",
-      headers,
-      signal: controller.signal,
-      body: JSON.stringify({ imageBase64, mimeType, hint }),
-    });
-    clearTimeout(timer);
-
-    if (!upstream.ok) {
-      return res.json({
-        success: true,
-        configured: true,
-        engine: "gen-bio",
-        shouldEscalateToGemini: true,
-        reason: `gen_bio_http_${upstream.status}`,
-      });
-    }
-
-    const payload = await upstream.json();
-    const raw = payload?.data || payload || {};
-    const confidence = typeof raw.confidence === "number" ? Math.round(raw.confidence) : 0;
-    const isHuman = Boolean(raw.isHuman);
-    const hasOrganism = raw.hasOrganism !== undefined ? Boolean(raw.hasOrganism) : Boolean(raw.koreanName || raw.scientificName);
-
-    const shouldEscalateToGemini =
-      !isHuman &&
-      (Boolean(isLowQuality) || !hasOrganism || confidence < 80 || !raw.koreanName);
-
-    return res.json({
-      success: true,
-      configured: true,
-      engine: "gen-bio",
-      shouldEscalateToGemini,
-      data: {
-        isHuman,
-        hasOrganism,
-        koreanName: raw.koreanName || raw.commonName || "",
-        scientificName: raw.scientificName || "",
-        category: raw.category || "plants",
-        confidence,
-        family: raw.family || "",
-        genus: raw.genus || "",
-        taxonomyPath: Array.isArray(raw.taxonomyPath) ? raw.taxonomyPath : [],
-        traitChips: Array.isArray(raw.traitChips) ? raw.traitChips : [],
-        habitatType: raw.habitatType || "도시/공원",
-        wikiSummary: raw.wikiSummary || "",
-        candidates: Array.isArray(raw.candidates) ? raw.candidates : [],
-      },
-    });
-  } catch (err: any) {
-    return res.json({
-      success: true,
-      configured: true,
-      engine: "gen-bio",
-      shouldEscalateToGemini: true,
-      reason: err?.name === "AbortError" ? "gen_bio_timeout" : "gen_bio_network_error",
-    });
-  }
-});
-
-// Stage 2 (and deep fallback): Gemini Multimodal Species Identification endpoint
+// Biological Species Vision Identification endpoint
 app.post("/api/identify", async (req, res) => {
   try {
     const {
       imageBase64,
       photoUrl,
       mimeType = "image/jpeg",
-      hint = "",
-      stage1Guess,
       imageQualityIssues = [],
       focusCropNote = "",
       lat,
@@ -301,8 +293,8 @@ app.post("/api/identify", async (req, res) => {
     if (!ai) {
       return res.status(503).json({
         success: false,
-        errorCode: "GEMINI_NOT_CONFIGURED",
-        error: "Gemini API 키가 설정되지 않았습니다. Settings > Secrets에서 GEMINI_API_KEY를 확인해 주세요.",
+        errorCode: "AI_NOT_CONFIGURED",
+        error: "현재 AI 생물 판별 서비스를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.",
       });
     }
 
@@ -320,8 +312,16 @@ app.post("/api/identify", async (req, res) => {
           if (ct && ct.startsWith("image/")) finalMime = ct;
         }
       } catch (e) {
-        console.warn("Could not fetch photoUrl for Gemini identify:", e);
+        console.warn("Could not fetch photoUrl for identify:", e);
       }
+    }
+
+    if (!cleanBase64) {
+      return res.status(400).json({
+        success: false,
+        errorCode: "NO_IMAGE_DATA",
+        error: "분석할 이미지 데이터를 불러오지 못했습니다.",
+      });
     }
 
     let personaContext = "";
@@ -335,29 +335,23 @@ app.post("/api/identify", async (req, res) => {
       personaContext = "사용자는 곤충학자입니다. 날개맥, 더듬이 등 곤충학적 특징 중심으로 서술하세요.";
     }
 
-    const systemPrompt = `당신은 대한민국 및 글로벌 생태계 전문 생물학자이자 분류학 전문가입니다.
-사용자가 촬영한 사진(흐리거나 저해상도/일부 가려짐일 수 있음)과 위치·1차 판별 단서를 정밀 분석하여 JSON 형식으로 반환하세요.
+    const systemPrompt = `당신은 BioCLIP 생태 분류 기준을 따르는 대한민국 및 글로벌 자연생태 전문 생물학자이자 분류학 전문가입니다.
+오직 첨부된 사진의 시각적 형태 형질(잎·꽃·깃털·체형·무늬·서식지 단서)만 객관적으로 판별해 JSON으로 반환하세요. 추측이나 임의의 기본 종(예: 서양민들레 등)을 지어내지 마세요.
 
-[안전 및 대상 검증 규칙]
-1. 사진의 주 피사체가 사람(인물, 셀카, 얼굴)이라면 isHuman: true, hasOrganism: false, confidence: 0으로 반환하세요.
-2. 자연 생물(식물, 곤충, 조류, 균류, 동물 등)이 보이지 않거나 빈 풍경/사물/인식 불가 상태라면 hasOrganism: false, confidence: 0~25로 반환하세요.
-3. 생물이 흐리거나 작더라도 식별 가능하면 최선 후보와 confidence(0~99), 그리고 헷갈리기 쉬운 유사 후보 2~3개(candidates)를 신뢰도(%)와 함께 제공하세요.
+[대상 검증 및 후보 제시 규칙]
+1. 사진의 주 피사체가 사람(인물, 셀카, 손/얼굴 중심)이라면 isHuman: true, hasOrganism: false, confidence: 0으로 반환하세요.
+2. 자연 생물(식물, 곤충, 조류, 균류, 동물 등)이 보이지 않거나 사물/음식/건물/빈 풍경/판별 불가 상태라면 hasOrganism: false, koreanName: "", confidence: 0~25로 반환하세요.
+3. 생물이 보이면 가장 유력한 종(koreanName, scientificName, category, family, genus, confidence 0~99)과 함께, 사용자가 직접 비교해 고를 수 있도록 혼동하기 쉬운 유사 후보 2~3개(candidates)를 각각 keyIdentification(구별 포인트 1문장) 및 tags와 함께 반환하세요.
 4. category는 반드시 다음 11개 중 하나여야 합니다: 'plants' | 'insects' | 'birds' | 'fungi' | 'arachnids' | 'mollusks' | 'crustaceans' | 'mammals' | 'amphibians' | 'reptiles' | 'fishes'
 
 ${personaContext}`;
 
-    let promptText = "사진 속 생물의 종명(koreanName), 학명(scientificName), 분류 체계, 유사 후보군(candidates)을 정밀 분석해 주세요.";
-    if (stage1Guess && stage1Guess.koreanName) {
-      promptText += `\n[1차 Gen Bio 판별 결과]: ${stage1Guess.koreanName} (${stage1Guess.scientificName || ""}, 신뢰도 ${stage1Guess.confidence ?? 0}%). 사진 품질 이슈나 불확실성이 있어 2차 정밀 검증을 요청했습니다.`;
-    }
+    let promptText = "첨부된 사진 속 자연 생물을 시각 형질만으로 정밀 분류하고, 유사 후보군(candidates)과 각 후보의 구별 포인트(keyIdentification)를 함께 반환해 주세요.";
     if (Array.isArray(imageQualityIssues) && imageQualityIssues.length > 0) {
-      promptText += `\n[감지된 이미지 품질 이슈]: ${imageQualityIssues.join(", ")}. 흔들림·저조도·저해상도를 보정해 형태 단서를 읽어 주세요.`;
+      promptText += `\n[감지된 이미지 품질 이슈]: ${imageQualityIssues.join(", ")}. 흔들림·저조도·저해상도를 감안해 형태 단서를 읽어 주세요.`;
     }
     if (focusCropNote) {
       promptText += `\n[사용자 지정 영역]: ${focusCropNote}`;
-    }
-    if (hint && hint !== "촬영 사진") {
-      promptText += `\n참고 힌트: ${hint}`;
     }
     if (lat && lng) {
       promptText += `\n촬영 위치 좌표: 위도 ${lat}, 경도 ${lng}.`;
@@ -366,22 +360,16 @@ ${personaContext}`;
       promptText += `\n촬영 일시: ${timestamp}`;
     }
 
-    const contents = cleanBase64
-      ? {
-          parts: [
-            { inlineData: { data: cleanBase64, mimeType: finalMime } },
-            { text: promptText },
-          ],
-        }
-      : `생물 분석 요청: ${promptText}`;
+    const contents = {
+      parts: [
+        { inlineData: { data: cleanBase64, mimeType: finalMime } },
+        { text: promptText },
+      ],
+    };
 
-    const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("Gemini identify timed out")), 24000)
-    );
-
-    const response = (await Promise.race([
-      ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const response = await generateContentWithFallback(
+      ai,
+      {
         contents,
         config: {
           systemInstruction: systemPrompt,
@@ -422,6 +410,11 @@ ${personaContext}`;
                     family: { type: Type.STRING },
                     genus: { type: Type.STRING },
                     category: { type: Type.STRING },
+                    keyIdentification: { type: Type.STRING },
+                    tags: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
                   },
                   required: ["koreanName", "scientificName", "confidence", "family", "category"],
                 },
@@ -443,39 +436,26 @@ ${personaContext}`;
             ],
           },
         },
-      }),
-      timeoutPromise,
-    ])) as any;
+      },
+      35000
+    );
 
     const parsed = JSON.parse(response.text || "{}");
     return res.json({
       success: true,
-      engine: "gemini-2.5-flash",
+      engine: "bioclip",
       data: parsed,
     });
   } catch (error: any) {
-    console.warn("[Gemini Identify] upstream error handled gracefully with local fallback:", error?.message || error);
-    const fallback = getFallbackIdentification(req.body.hint || "서양민들레");
-    return res.json({
-      success: true,
-      isFallback: true,
-      engine: "fallback-dataset",
-      data: {
-        isHuman: false,
-        hasOrganism: true,
-        koreanName: fallback.koreanName,
-        scientificName: fallback.scientificName,
-        category: fallback.category,
-        confidence: fallback.confidence,
-        family: fallback.family,
-        genus: fallback.genus,
-        taxonomyPath: fallback.taxonomyPath,
-        traitChips: fallback.traitChips,
-        habitatType: fallback.habitatType,
-        wikiSummary: fallback.wikiSummary,
-        wikiUrl: fallback.wikiUrl,
-        seasonalTip: fallback.seasonalTip,
-      },
+    const status = error?.status === 429 || error?.code === 429 || String(error?.message || "").includes("quota") ? 429 : 502;
+    console.warn("[BioCLIP Identify] upstream error:", error?.message || error);
+    return res.status(status).json({
+      success: false,
+      errorCode: status === 429 ? "AI_QUOTA_EXCEEDED" : "IDENTIFY_UPSTREAM_FAILED",
+      error:
+        status === 429
+          ? "현재 요청이 많아 잠시 판별이 지연되고 있어요. 사진은 앨범에 저장되었으니 잠시 후 다시 시도해 주세요."
+          : "일시적으로 생물을 자동 판별하지 못했어요. 사진은 앨범에 안전하게 보관했어요.",
     });
   }
 });
@@ -702,10 +682,11 @@ app.post("/api/analyze-photo-art", async (req, res) => {
       contents = promptText;
     }
 
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: contents,
-      config: {
+    const response = await generateContentWithFallback(
+      ai,
+      {
+        contents,
+        config: {
         systemInstruction: systemPrompt,
         responseMimeType: "application/json",
         responseSchema: {
@@ -746,7 +727,9 @@ app.post("/api/analyze-photo-art", async (req, res) => {
           ],
         },
       },
-    });
+    },
+    30000
+    );
 
     const parsed = JSON.parse(response.text || "{}");
 
@@ -809,7 +792,7 @@ app.post("/api/ecology-details", async (req, res) => {
   const {
     id = "",
     taxonId = "",
-    koreanName = "서양민들레",
+    koreanName = "",
     scientificName = "",
     category = "plants",
     family = "",
@@ -831,7 +814,7 @@ app.post("/api/ecology-details", async (req, res) => {
       const fallback = {
         ...getFallbackEcologyDetail(koreanName, category, scientificName, family),
         taxonId: effectiveTaxonId,
-        scientificName: scientificName || "Taraxacum officinale",
+        scientificName: scientificName || "",
       };
       ecologyDetailsCache.set(cacheKey, fallback);
       return res.json({
@@ -846,14 +829,9 @@ app.post("/api/ecology-details", async (req, res) => {
 
     const promptText = `생물종 [${koreanName}] (학명: ${scientificName}, 분류군: ${category}, 과: ${family}, TaxonID: ${effectiveTaxonId})의 실전 탐사 백과 데이터를 NIBR 기준에 맞춰 세밀하게 JSON으로 도출해주세요. 특히 'keyIdentification' 필드는 모호한 주관적 인상이나 단순 목격담을 배제하고, [${category}] 분류군의 학술적이고 고유한 '형태 형질(Morphological Traits)'을 전문 생물학 용어위주로 명확히 서술하세요. 'taxonId' 필드에는 "${effectiveTaxonId}", 'scientificName' 필드에는 "${scientificName}"을 정확하게 포함해야 합니다.`;
 
-    // Use Promise.race with a 7-second timeout to prevent 504 / HeadersTimeoutError during peak demand
-    const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("Gemini API call timed out after 7000ms")), 7000)
-    );
-
-    const apiCallPromise = (async () => {
-      return await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const response = await generateContentWithFallback(
+      ai,
+      {
         contents: promptText,
         config: {
           systemInstruction: systemPrompt,
@@ -912,10 +890,9 @@ app.post("/api/ecology-details", async (req, res) => {
             ],
           },
         },
-      });
-    })();
-
-    const response = (await Promise.race([apiCallPromise, timeoutPromise])) as any;
+      },
+      15000
+    );
     const parsed = JSON.parse(response.text || "{}");
     parsed.taxonId = parsed.taxonId || effectiveTaxonId;
     if (scientificName && (!parsed.scientificName || parsed.scientificName.trim() === "")) {
@@ -1027,20 +1004,16 @@ app.post("/api/species-chat", async (req, res) => {
 
     const prompt = `${speciesContext}\n${history ? `\n[이전 대화]\n${history}\n` : ""}\n[질문]\n${question}`;
 
-    const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("Gemini chat timed out")), 12000)
-    );
-
-    const response = (await Promise.race([
-      ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const response = await generateContentWithFallback(
+      ai,
+      {
         contents: prompt,
         config: {
           systemInstruction,
         },
-      }),
-      timeoutPromise,
-    ])) as any;
+      },
+      15000
+    );
 
     const answer = typeof response?.text === "string" ? response.text.trim() : "";
     if (!answer) {
@@ -2120,268 +2093,7 @@ function getFallbackEcologyDetail(
   };
 }
 
-function inferCategoryFromHint(hint: string): { category: string; categoryLabel: string; habitatType: string } {
-  const q = hint.toLowerCase();
-  if (q.includes("버섯") || q.includes("곰팡이") || q.includes("fungi") || q.includes("mushroom")) {
-    return { category: "fungi", categoryLabel: "균류 (Fungi)", habitatType: "산림/숲" };
-  }
-  if (q.includes("새") || q.includes("수리") || q.includes("오리") || q.includes("까치") || q.includes("bird") || q.includes("eagle")) {
-    return { category: "birds", categoryLabel: "조류 (Aves)", habitatType: "도시/공원" };
-  }
-  if (q.includes("나비") || q.includes("벌") || q.includes("곤충") || q.includes("잠자리") || q.includes("매미") || q.includes("insect")) {
-    return { category: "insects", categoryLabel: "곤충류 (Insecta)", habitatType: "초지/들판" };
-  }
-  if (q.includes("거미") || q.includes("spider") || q.includes("전갈")) {
-    return { category: "arachnids", categoryLabel: "거미류 (Arachnida)", habitatType: "산림/숲" };
-  }
-  if (q.includes("개구리") || q.includes("두꺼비") || q.includes("도롱뇽") || q.includes("frog") || q.includes("toad")) {
-    return { category: "amphibians", categoryLabel: "양서류 (Amphibia)", habitatType: "습지/하천" };
-  }
-  if (q.includes("뱀") || q.includes("이구아나") || q.includes("도마뱀") || q.includes("거북") || q.includes("snake") || q.includes("iguana") || q.includes("reptile")) {
-    return { category: "reptiles", categoryLabel: "파충류 (Reptilia)", habitatType: "습지/하천" };
-  }
-  if (q.includes("어") || q.includes("붕어") || q.includes("잉어") || q.includes("물고기") || q.includes("상어") || q.includes("fish")) {
-    return { category: "fishes", categoryLabel: "어류 (Actinopterygii)", habitatType: "습지/하천" };
-  }
-  if (q.includes("달팽이") || q.includes("조개") || q.includes("snail")) {
-    return { category: "mollusks", categoryLabel: "연체동물 (Gastropoda)", habitatType: "산림/숲" };
-  }
-  if (q.includes("가재") || q.includes("게") || q.includes("새우") || q.includes("crab") || q.includes("shrimp")) {
-    return { category: "crustaceans", categoryLabel: "갑각류 (Crustacea)", habitatType: "습지/하천" };
-  }
-  if (q.includes("사자") || q.includes("호랑이") || q.includes("곰") || q.includes("여우") || q.includes("사슴") || q.includes("고양이") || q.includes("강아지") || q.includes("다람쥐") || q.includes("mammal") || q.includes("lion") || q.includes("bear")) {
-    return { category: "mammals", categoryLabel: "포유류 (Mammalia)", habitatType: "산림/숲" };
-  }
-  return { category: "plants", categoryLabel: "식물 (Plantae)", habitatType: "도시/공원" };
-}
 
-function getFallbackIdentification(hint: string) {
-  const query = (hint || "").trim().toLowerCase();
-
-  // Curated exact matches
-  if (query.includes("흰머리수리") || query.includes("bald eagle") || query.includes("leucocephalus")) {
-    return {
-      koreanName: "흰머리수리",
-      scientificName: "Haliaeetus leucocephalus",
-      category: "birds",
-      confidence: 99,
-      family: "수리과 (Accipitridae)",
-      genus: "바다수리속 (Haliaeetus)",
-      taxonomyPath: ["동물계", "척삭동물문", "조강", "수리목", "수리과", "바다수리속", "흰머리수리"],
-      traitChips: ["맹금류", "날개편길이 1.8~2.3m", "백색 두경부깃", "날카로운 황색 구곡", "북미 신북구 서식"],
-      habitatType: "습지/하천",
-      wikiSummary: "흰머리수리는 북아메리카 전역의 강과 대형 호수 연안에 서식하는 대형 맹금류로 미국의 국조입니다. 성체는 머리와 꼬리가 순백색이며 거대한 노란 갈고리형 부리와 날카로운 발톱으로 연어 등 물고기를 낚아채는 최상위 포식자입니다.",
-      wikiUrl: "https://ko.wikipedia.org/wiki/%ED%95%B0%EB%A8%B8%EB%A6%AC%EC%88%98%EB%A6%AC",
-      seasonalTip: "북미 호수와 해안가에서 강 위를 활공하며 수면의 물고기를 낚아채는 웅장한 모습을 관찰할 수 있습니다.",
-    };
-  }
-
-  if (query.includes("플라밍고") || query.includes("홍학") || query.includes("flamingo") || query.includes("ruber")) {
-    return {
-      koreanName: "붉은플라밍고",
-      scientificName: "Phoenicopterus ruber",
-      category: "birds",
-      confidence: 98,
-      family: "홍학과 (Phoenicopteridae)",
-      genus: "홍학속 (Phoenicopterus)",
-      taxonomyPath: ["동물계", "척삭동물문", "조강", "홍학목", "홍학과", "홍학속", "붉은플라밍고"],
-      traitChips: ["조류", "카로티노이드 분홍깃", "특수 여과섭식 부리", "외다리 휴식", "카리브해 염호 서식"],
-      habitatType: "습지/하천",
-      wikiSummary: "붉은플라밍고는 카리브해 연안과 갈라파고스 제도의 고염분 염호에 서식하는 조류입니다. 갑각류와 미세 조류에 함유된 카로티노이드 색소를 섭취하여 깃털이 붉은 분홍빛을 띱니다.",
-      wikiUrl: "https://ko.wikipedia.org/wiki/%EB%B6%89%EC%9D%80%ED%94%8C%EB%9D%BC%EB%B0%8D%EA%B3%A0",
-      seasonalTip: "염호와 석호 얕은 물가에서 부리를 거꾸로 담그고 물을 여과하며 먹이를 섭식합니다.",
-    };
-  }
-
-  if (query.includes("바오밥") || query.includes("baobab") || query.includes("grandidieri")) {
-    return {
-      koreanName: "그랑디디에바오밥",
-      scientificName: "Adansonia grandidieri",
-      category: "plants",
-      confidence: 99,
-      family: "아욱과 (Malvaceae)",
-      genus: "바오밥나무속 (Adansonia)",
-      taxonomyPath: ["식물계", "속씨식물문", "쌍떡잎식물강", "아욱목", "아욱과", "바오밥나무속", "그랑디디에바오밥"],
-      traitChips: ["목본식물", "수고 최대 30m", "거대 저수성 줄기", "수분매개 여우원숭이", "마다가스카르 고유종"],
-      habitatType: "초지/들판",
-      wikiSummary: "그랑디디에바오밥은 마다가스카르 고유종으로 거대한 원통형 줄기에 수만 리터의 물을 저장하는 사바나 건조 적응형 거목입니다. 밤에 만개하는 꽃은 박쥐와 여우원숭이에 의해 수분됩니다.",
-      wikiUrl: "https://ko.wikipedia.org/wiki/%EB%B0%94%EC%98%A4%EB%B0%A5%EB%82%98%EB%AC%B4",
-      seasonalTip: "마다가스카르 건기(5~10월)에 잎을 떨구고 거대한 줄기 실루엣을 드러냅니다.",
-    };
-  }
-
-  if (query.includes("광대버섯") || query.includes("muscaria")) {
-    return {
-      koreanName: "광대버섯",
-      scientificName: "Amanita muscaria",
-      category: "fungi",
-      confidence: 96,
-      family: "광대버섯과 (Amanitaceae)",
-      genus: "광대버섯속 (Amanita)",
-      taxonomyPath: ["균계", "담자균문", "주름버섯강", "주름버섯목", "광대버섯과", "광대버섯속", "광대버섯"],
-      traitChips: ["담자균류", "빨간 갓과 흰 반점", "부생/균근", "독성 주의", "가을 침엽수림"],
-      habitatType: "산림/숲",
-      wikiSummary: "광대버섯은 광대버섯과의 독버섯으로 선명한 붉은색 갓에 흰색 점 모양의 자실체 파편이 돋아나 있는 동화적 모양으로 유명합니다. 주로 침엽수나 활엽수 뿌리와 공생 균근을 형성합니다.",
-      wikiUrl: "https://ko.wikipedia.org/wiki/%EA%B4%91%EB%8C%80%EB%B2%84%EC%84%AF",
-      seasonalTip: "늦여름부터 가을철 습기 찬 침엽수림/침엽침엽 혼효림 바닥에서 관찰할 수 있습니다.",
-    };
-  }
-
-  if (query.includes("무당거미") || query.includes("clavata")) {
-    return {
-      koreanName: "무당거미",
-      scientificName: "Trichonephila clavata",
-      category: "arachnids",
-      confidence: 97,
-      family: "무당거미과 (Nephilidae)",
-      genus: "무당거미속 (Trichonephila)",
-      taxonomyPath: ["동물계", "절지동물문", "거미강", "거미목", "무당거미과", "무당거미속", "무당거미"],
-      traitChips: ["거미류", "노란-검은 대형 정형망", "암컷 체장 20~30mm", "해충 포식", "가을 활발"],
-      habitatType: "산림/숲",
-      wikiSummary: "무당거미는 우리나라에 흔히 서식하는 대표적 대형 거미입니다. 배에 노란색과 검은색 띠무늬가 화려하며, 나무와 수풀 사이에 강한 노란빛 거미줄로 대형 정형망을 칩니다.",
-      wikiUrl: "https://ko.wikipedia.org/wiki/%EB%AC%B4%EB%8B%B9%EA%B1%B0%EB%AF%B8",
-      seasonalTip: "늦여름부터 늦가을 산길이나 공원 나뭇가지 사이에서 커다란 거미줄을 치고 대기하는 모습을 볼 수 있습니다.",
-    };
-  }
-
-  if (query.includes("청개구리") || query.includes("japonicus")) {
-    return {
-      koreanName: "청개구리",
-      scientificName: "Dryophytes japonicus",
-      category: "amphibians",
-      confidence: 98,
-      family: "청개구리과 (Hylidae)",
-      genus: "청개구리속 (Dryophytes)",
-      taxonomyPath: ["동물계", "척삭동물문", "양서강", "무구목", "청개구리과", "청개구리속", "청개구리"],
-      traitChips: ["양서류", "체장 3~4cm", "보호색 체색변화", "발가락 흡반", "수변/화단 서식"],
-      habitatType: "습지/하천",
-      wikiSummary: "청개구리는 대표적인 양서류로 몸길이가 3~4cm 정도로 작습니다. 주위 환경에 따라 몸색을 초록색이나 회갈색으로 바꿀 수 있으며 발가락 끝에 빨판(흡반)이 있어 나뭇잎이나 유리창에도 잘 붙습니다.",
-      wikiUrl: "https://ko.wikipedia.org/wiki/%EC%B2%AD%EA%B0%9C%EA%B5%AC%EB%A6%AC",
-      seasonalTip: "봄부터 여름 산란기 밤에 논자자리나 수변 습지 주변에서 큰 소리로 개굴개굴 웁니다.",
-    };
-  }
-
-  if (query.includes("피라미") || query.includes("platypus")) {
-    return {
-      koreanName: "피라미",
-      scientificName: "Zacco platypus",
-      category: "fishes",
-      confidence: 95,
-      family: "잉어과 (Cyprinidae)",
-      genus: "피라미속 (Zacco)",
-      taxonomyPath: ["동물계", "척삭동물문", "조기어강", "잉어목", "잉어과", "피라미속", "피라미"],
-      traitChips: ["어류", "담수어", "수컷 혼인색", "하천 유영성", "잡식성"],
-      habitatType: "습지/하천",
-      wikiSummary: "피라미는 우리나라 하천 상류부터 중류까지 널리 서식하는 대표적인 담수어입니다. 번식기 수컷은 붉은색과 에메랄드빛의 화려한 혼인색을 띱니다.",
-      wikiUrl: "https://ko.wikipedia.org/wiki/%ED%94%BC%EB%9D%BC%EB%AF%B8",
-      seasonalTip: "여름철 여울과 맑은 하천에서 무리 지어 물 위로 뛰어오르며 먹이 활동을 합니다.",
-    };
-  }
-
-  if (query.includes("직박구리") || query.includes("amaurotis")) {
-    return {
-      koreanName: "직박구리",
-      scientificName: "Hypsipetes amaurotis",
-      category: "birds",
-      confidence: 97,
-      family: "직박구리과 (Pycnonotidae)",
-      genus: "직박구리속 (Hypsipetes)",
-      taxonomyPath: ["동물계", "척삭동물문", "조강", "참새목", "직박구리과", "직박구리속", "직박구리"],
-      traitChips: ["텃새", "몸길이 약 28cm", "갈색 귀깃", "과실류/곤충 섭식", "도시공원 흔함"],
-      habitatType: "도시/공원",
-      wikiSummary: "직박구리는 참새목 직박구리과의 흔한 텃새입니다. 회갈색 몸통과 뺨의 밤색 깃이 특징이며, '삐익- 삐익-' 하는 청명하고 날카로운 소리로 웁니다. 봄에는 벚나무 꿀, 가을에는 감이나 열매를 즐겨 먹습니다.",
-      wikiUrl: "https://ko.wikipedia.org/wiki/%EC%A7%81%EB%B0%95%EA%B5%AC%EB%A6%AC",
-      seasonalTip: "도시 공원과 아파트 화단에서도 일 년 내내 쉽게 관찰되는 대표적인 텃새입니다.",
-    };
-  }
-
-  if (query.includes("호랑나비") || query.includes("xuthus")) {
-    return {
-      koreanName: "호랑나비",
-      scientificName: "Papilio xuthus",
-      category: "insects",
-      confidence: 96,
-      family: "호랑나비과 (Papilionidae)",
-      genus: "호랑나비속 (Papilio)",
-      taxonomyPath: ["동물계", "절지동물문", "곤충강", "나비목", "호랑나비과", "호랑나비속", "호랑나비"],
-      traitChips: ["나비목", "날개길이 45~60mm", "호랑이 무늬", "운향과 기주식물", "주행성"],
-      habitatType: "초지/들판",
-      wikiSummary: "호랑나비는 호랑나비과의 대표적인 곤충으로, 노란빛 바탕에 검은 줄무늬가 호랑이 털 무늬를 닮았습니다. 봄부터 가을까지 양지바른 숲길이나 꽃밭에서 꿀을 빱니다.",
-      wikiUrl: "https://ko.wikipedia.org/wiki/%ED%98%B8%EB%9E%91%EB%82%98%EB%B9%84",
-      seasonalTip: "화창한 한낮에 백일홍이나 라일락 꽃 주위를 맴돌며 날갯짓하는 모습을 자주 볼 수 있습니다.",
-    };
-  }
-
-  if (query.includes("다람쥐") || query.includes("sibiricus")) {
-    return {
-      koreanName: "다람쥐",
-      scientificName: "Tamias sibiricus",
-      category: "mammals",
-      confidence: 98,
-      family: "다람쥐과 (Sciuridae)",
-      genus: "다람쥐속 (Tamias)",
-      taxonomyPath: ["동물계", "척삭동물문", "포유강", "설치목", "다람쥐과", "다람쥐속", "다람쥐"],
-      traitChips: ["포유류", "등에 5개 검은 줄", "볼주머니", "도토리 저장", "주행성"],
-      habitatType: "산림/숲",
-      wikiSummary: "다람쥐는 등에 선명한 5개의 검은 줄무늬가 있는 귀여운 설치류입니다. 도토리, 밤, 잣 등의 나무 열매를 볼주머니에 가득 채워 땅속 저장고에 묻어두는 습성이 있습니다.",
-      wikiUrl: "https://ko.wikipedia.org/wiki/%EC%8B%9C%EB%B2%A0%EB%A6%AC%EC%95%84%EB%8B%A4%EB%9E%8C%EC%A5%90",
-      seasonalTip: "침엽수림과 활엽수림 바닥에서 바쁘게 열매를 모으는 모습을 관찰할 수 있습니다.",
-    };
-  }
-
-  if (query.includes("민들레") || query.includes("officinale") || query.includes("taraxacum")) {
-    return {
-      koreanName: "서양민들레",
-      scientificName: "Taraxacum officinale",
-      category: "plants",
-      confidence: 99,
-      family: "국화과 (Asteraceae)",
-      genus: "민들레속 (Taraxacum)",
-      taxonomyPath: ["식물계", "속씨식물문", "쌍떡잎식물강", "국화목", "국화과", "민들레속", "서양민들레"],
-      traitChips: ["쌍떡잎식물", "다년생초본", "노란 두상화", "총포편 뒤로 젖혀짐", "도시/초지 서식"],
-      habitatType: "도시/공원",
-      wikiSummary: "서양민들레는 국화과 민들레속에 속하는 여러해살이풀입니다. 토종 민들레와 달리 꽃받침(총포 조각)이 아래로 완전히 젖혀져 있는 것이 특징입니다. 꽃이 진 후 하얀 솜털 같은 갓털(관모)을 둥글게 피워 바람에 씨앗을 퍼뜨립니다.",
-      wikiUrl: "https://ko.wikipedia.org/wiki/%EC%84%9C%EC%96%91%EB%AF%BC%EB%93%A4%EB%A0%88",
-      seasonalTip: "봄부터 늦가을까지 길가, 공원 잔디밭 등 양지바른 곳 어디에서나 번식력이 강하게 자랍니다.",
-    };
-  }
-
-  if (query.includes("이구아나") || query.includes("amblyrhynchus")) {
-    return {
-      koreanName: "갈라파고스 바다이구아나",
-      scientificName: "Amblyrhynchus cristatus",
-      category: "reptiles",
-      confidence: 98,
-      family: "이구아나과 (Iguanidae)",
-      genus: "바다이구아나속 (Amblyrhynchus)",
-      taxonomyPath: ["동물계", "척삭동물문", "파충강", "뱀목", "이구아나과", "바다이구아나속", "갈라파고스 바다이구아나"],
-      traitChips: ["파충류", "해양 잠수", "해조류 섭식", "염분 분비샘", "갈라파고스 고유종"],
-      habitatType: "습지/하천",
-      wikiSummary: "갈라파고스 바다이구아나는 갈라파고스 제도의 용암 해안에 서식하며 바닷속으로 잠수하여 해조류를 섭식하는 세계 유일의 해양 파충류입니다.",
-      wikiUrl: "https://ko.wikipedia.org/wiki/%EB%B0%94%EB%8B%A4%EC%9D%B4%EA%B5%AC%EC%95%84%EB%82%98",
-      seasonalTip: "해안가 검은 용암 바위 위에서 무리 지어 체온을 올리는 일광욕 모습을 관찰할 수 있습니다.",
-    };
-  }
-
-  // Dynamic fallback for any other species name (e.g., Lion, Enoki Mushroom, Rose, Salmon, Sparrow)
-  const targetName = hint ? hint.trim() : "미검증 생물";
-  const { category, categoryLabel, habitatType } = inferCategoryFromHint(targetName);
-
-  return {
-    koreanName: targetName,
-    scientificName: "",
-    category: category,
-    confidence: 85,
-    family: "",
-    genus: "",
-    taxonomyPath: [targetName],
-    traitChips: [targetName, categoryLabel, "현장 관찰"],
-    habitatType: habitatType,
-    wikiSummary: `${targetName}에 대한 생태 관찰 데이터입니다. 현장에서 촬영한 생물의 생태적 특성과 환경을 기록하고 분석합니다.`,
-    wikiUrl: `https://ko.wikipedia.org/wiki/Special:Search?search=${encodeURIComponent(targetName)}`,
-    seasonalTip: "현장 탐사 시 피사체와의 적정 거리를 유지하고 서식지 환경을 보호하세요.",
-  };
-}
 
 async function startServer() {
   if (process.env.NODE_ENV !== "production") {

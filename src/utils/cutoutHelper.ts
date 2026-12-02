@@ -1,3 +1,59 @@
+export function isSoundEnabled(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const silentFlag = localStorage.getItem('moalog_silent_camera');
+    if (silentFlag === 'true') return false;
+    if (silentFlag === 'false') return true;
+    const raw = localStorage.getItem('moalog_user_stats');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.soundEnabled === false) return false;
+    }
+  } catch {}
+  return true;
+}
+
+export function isHapticsEnabled(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const hapticsFlag = localStorage.getItem('moalog_haptics_enabled');
+    if (hapticsFlag === 'false') return false;
+    if (hapticsFlag === 'true') return true;
+    const raw = localStorage.getItem('moalog_user_stats');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.hapticsEnabled === false) return false;
+    }
+  } catch {}
+  return true;
+}
+
+export function syncSilentCameraStorage(soundEnabled: boolean) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem('moalog_silent_camera', soundEnabled ? 'false' : 'true');
+  } catch {}
+}
+
+export function syncHapticsStorage(hapticsEnabled: boolean) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem('moalog_haptics_enabled', hapticsEnabled ? 'true' : 'false');
+  } catch {}
+}
+
+export function saveDataUrlToDevice(imageUrl: string, filename = `moalog-${Date.now()}.jpg`) {
+  if (typeof document === 'undefined' || !imageUrl) return;
+  try {
+    const a = document.createElement('a');
+    a.href = imageUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  } catch {}
+}
+
 // Web Audio Synthesis for camera shutter, sticker swoosh, and celebratory chimes
 class SoundEffects {
   private ctx: AudioContext | null = null;
@@ -20,8 +76,18 @@ class SoundEffects {
     return this.ctx;
   }
 
+  triggerHaptic(pattern: number | number[] = 30) {
+    if (!isHapticsEnabled()) return;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        navigator.vibrate(pattern);
+      }
+    } catch {}
+  }
+
   // Focused beep tone
   playTone(freq = 880, duration = 0.05) {
+    if (!isSoundEnabled()) return;
     try {
       const ctx = this.getContext();
       if (!ctx) return;
@@ -44,6 +110,8 @@ class SoundEffects {
 
   // Camera mechanical shutter click
   playShutter() {
+    this.triggerHaptic(40);
+    if (!isSoundEnabled()) return;
     try {
       const ctx = this.getContext();
       if (!ctx) return;
@@ -62,11 +130,6 @@ class SoundEffects {
 
       osc.start();
       osc.stop(ctx.currentTime + 0.09);
-
-      // Trigger navigator haptic vibration if supported
-      if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        navigator.vibrate(40);
-      }
     } catch {
       // Audio context might be restricted before interaction
     }
@@ -74,6 +137,8 @@ class SoundEffects {
 
   // Sticker swoosh when added to Archive
   playSwoosh() {
+    this.triggerHaptic([20, 30, 20]);
+    if (!isSoundEnabled()) return;
     try {
       const ctx = this.getContext();
       if (!ctx) return;
@@ -93,15 +158,12 @@ class SoundEffects {
 
       osc.start();
       osc.stop(ctx.currentTime + 0.2);
-
-      if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        navigator.vibrate([20, 30, 20]);
-      }
     } catch {}
   }
 
   // Chime when discovering or unlocking a badge
   playChime() {
+    if (!isSoundEnabled()) return;
     try {
       const ctx = this.getContext();
       if (!ctx) return;

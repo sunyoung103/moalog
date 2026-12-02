@@ -13,9 +13,15 @@ export const SUPPORTED_LANGUAGES: LanguageOption[] = [
   { code: 'en', label: '영어', nativeLabel: 'English', flag: '🇺🇸', regionType: 'english' },
   { code: 'zh', label: '중국어', nativeLabel: '简体中文', flag: '🇨🇳', regionType: 'non_english' },
   { code: 'ja', label: '일본어', nativeLabel: '日本語', flag: '🇯🇵', regionType: 'non_english' },
+  { code: 'vi', label: '베트남어', nativeLabel: 'Tiếng Việt', flag: '🇻🇳', regionType: 'non_english' },
+  { code: 'th', label: '태국어', nativeLabel: 'ไทย', flag: '🇹🇭', regionType: 'non_english' },
+  { code: 'id', label: '인도네시아어', nativeLabel: 'Bahasa Indonesia', flag: '🇮🇩', regionType: 'non_english' },
   { code: 'fr', label: '프랑스어', nativeLabel: 'Français', flag: '🇫🇷', regionType: 'non_english' },
   { code: 'es', label: '스페인어', nativeLabel: 'Español', flag: '🇪🇸', regionType: 'non_english' },
   { code: 'de', label: '독일어', nativeLabel: 'Deutsch', flag: '🇩🇪', regionType: 'non_english' },
+  { code: 'pt', label: '포르투갈어', nativeLabel: 'Português', flag: '🇵🇹', regionType: 'non_english' },
+  { code: 'it', label: '이탈리아어', nativeLabel: 'Italiano', flag: '🇮🇹', regionType: 'non_english' },
+  { code: 'ru', label: '러시아어', nativeLabel: 'Русский', flag: '🇷🇺', regionType: 'non_english' },
 ];
 
 export interface SpeciesNameTranslations {
@@ -26,6 +32,12 @@ export interface SpeciesNameTranslations {
   fr: string;
   es: string;
   de: string;
+  vi?: string;
+  th?: string;
+  id?: string;
+  pt?: string;
+  it?: string;
+  ru?: string;
 }
 
 export const SPECIES_TRANSLATION_MAP: Record<string, SpeciesNameTranslations> = {
@@ -167,12 +179,17 @@ export function formatSpeciesDisplayName(
   options?: {
     language?: SupportedLanguage;
     showEnglishNameWithLocal?: boolean;
+    taxonomyDisplayMode?: 'common_first' | 'scientific_first';
     separator?: string;
   }
 ): string {
   const lang = options?.language || 'ko';
   const showEnglish = options?.showEnglishNameWithLocal !== false;
   const separator = options?.separator || ' ';
+
+  if (options?.taxonomyDisplayMode === 'scientific_first' && specimen.scientificName) {
+    return specimen.scientificName;
+  }
 
   const primaryName = getSpeciesPrimaryName(specimen, lang);
   const englishName = getSpeciesEnglishName(specimen);

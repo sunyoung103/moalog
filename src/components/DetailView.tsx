@@ -489,8 +489,8 @@ export const DetailView: React.FC<DetailViewProps> = ({
         if (data.results && data.results.length > 0) {
           // Find the most exact match, otherwise just use the first result
           const exactMatch = data.results.find((r: any) => 
-            (specimen.scientificName && r.name.toLowerCase() === specimen.scientificName.toLowerCase()) || 
-            (r.preferred_common_name && r.preferred_common_name.includes(specimen.koreanName))
+            (specimen.scientificName && (r?.name || '').toLowerCase() === specimen.scientificName.toLowerCase()) || 
+            (r?.preferred_common_name && specimen.koreanName && r.preferred_common_name.includes(specimen.koreanName))
           );
           const chosen = exactMatch || data.results[0];
           // Strip non-commercial / restricted iNaturalist default_photo so only CC0/CC BY media is ever retained
@@ -1502,8 +1502,17 @@ export const DetailView: React.FC<DetailViewProps> = ({
       : { from: '#d6d3d1', to: '#78716c' };
 
   const cleanFamilyLabel = (ecoDetail?.family || specimen.family || '').split('(')[0].trim();
-  const displayEnglishName = getSpeciesEnglishName(specimen) || ecoDetail?.englishName || '';
-  const identitySubtitle = [specimen.scientificName, cleanFamilyLabel, displayEnglishName]
+  const displayEnglishName =
+    userStats?.showEnglishNameWithLocal === false
+      ? ''
+      : getSpeciesEnglishName(specimen) || ecoDetail?.englishName || '';
+  const isScientificFirst = userStats?.taxonomyDisplayMode === 'scientific_first' && Boolean(specimen.scientificName);
+  const localizedCommonName = getSpeciesPrimaryName(specimen, userStats?.language);
+  const identitySubtitle = (
+    isScientificFirst
+      ? [localizedCommonName, cleanFamilyLabel, displayEnglishName]
+      : [specimen.scientificName, cleanFamilyLabel, displayEnglishName]
+  )
     .filter((v) => Boolean(v && v.trim().length > 0))
     .join(' · ');
 
@@ -1806,8 +1815,8 @@ export const DetailView: React.FC<DetailViewProps> = ({
                     <Play className="w-2.5 h-2.5 fill-white ml-0.5" />
                   </span>
                 ) : (
-                  <span className="w-4 h-4 rounded-full bg-[#84cc16] text-white flex items-center justify-center">
-                    <Play className="w-2.5 h-2.5 fill-white ml-0.5" />
+                  <span className="w-4 h-4 rounded-full bg-[#202320] text-white flex items-center justify-center">
+                    <Lock className="w-2.5 h-2.5" />
                   </span>
                 )}
               </button>
@@ -1913,13 +1922,10 @@ export const DetailView: React.FC<DetailViewProps> = ({
               )}
             </div>
 
-            {/* Korean Name & Hexagon Grade + Score */}
+            {/* Korean/Scientific Name & Hexagon Grade + Score */}
             <div className="flex items-center justify-between gap-3 mt-2">
-              <h2 className="text-[26px] sm:text-[28px] font-bold text-[#202320] tracking-[-0.02em] leading-[1.2] break-keep min-w-0">
-                {getSpeciesPrimaryName(specimen, userStats?.language)}
-                {((userStats?.language || 'ko') !== 'en') &&
-                  userStats?.showEnglishNameWithLocal === false &&
-                  null}
+              <h2 className={`text-[26px] sm:text-[28px] font-bold text-[#202320] tracking-[-0.02em] leading-[1.2] break-keep min-w-0 ${isScientificFirst ? 'italic' : ''}`}>
+                {isScientificFirst ? specimen.scientificName : localizedCommonName}
               </h2>
 
               {/* Right: Hexagon Grade Badge + Total Score */}
@@ -2029,20 +2035,20 @@ export const DetailView: React.FC<DetailViewProps> = ({
                 return (
                   <div className="space-y-3 pt-4 select-none">
                     {/* 1. 3 Summary Tiles */}
-                    <div className="grid grid-cols-3 gap-2.5">
-                      <div className="bg-[#f4f5f4] rounded-[16px] px-3.5 py-3">
-                        <span className="text-[11px] font-medium text-[#8c948a] block">
+                    <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
+                      <div className="bg-[#f4f5f4] rounded-[16px] px-3 py-3 min-w-0">
+                        <span className="text-[11px] font-medium text-[#8c948a] block whitespace-nowrap">
                           포착
                         </span>
-                        <span className="text-[14px] font-bold text-[#202320] mt-1 block tabular-nums">
+                        <span className="text-[13px] sm:text-[14px] font-bold text-[#202320] mt-1 block tabular-nums whitespace-nowrap">
                           {displayObservations.length}회
                         </span>
                       </div>
-                      <div className="bg-[#f4f5f4] rounded-[16px] px-3.5 py-3">
-                        <span className="text-[11px] font-medium text-[#8c948a] block">
+                      <div className="bg-[#f4f5f4] rounded-[16px] px-3 py-3 min-w-0">
+                        <span className="text-[11px] font-medium text-[#8c948a] block whitespace-nowrap">
                           첫 만남
                         </span>
-                        <span className="text-[14px] font-bold text-[#202320] mt-1 block tabular-nums truncate">
+                        <span className="text-[13px] sm:text-[14px] font-bold text-[#202320] mt-1 block tabular-nums whitespace-nowrap">
                           {firstMeetDate}
                         </span>
                       </div>
@@ -2053,23 +2059,23 @@ export const DetailView: React.FC<DetailViewProps> = ({
                             setEditInitialTab('location');
                             setIsEditModalOpen(true);
                           }}
-                          className="bg-[#f4f5f4] hover:bg-[#eaece9] rounded-[16px] px-3.5 py-3 text-left transition-colors cursor-pointer group"
+                          className="bg-[#f4f5f4] hover:bg-[#eaece9] rounded-[16px] px-3 py-3 min-w-0 text-left transition-colors cursor-pointer group"
                           title="발견 위치 수정"
                         >
-                          <span className="text-[11px] font-medium text-[#8c948a] flex items-center justify-between gap-1">
+                          <span className="text-[11px] font-medium text-[#8c948a] flex items-center justify-between gap-1 whitespace-nowrap">
                             <span>장소</span>
                             <MapPin className="w-3 h-3 text-[#6d8911] opacity-80 group-hover:opacity-100 shrink-0" />
                           </span>
-                          <span className="text-[14px] font-bold text-[#202320] mt-1 block truncate">
+                          <span className="text-[13px] sm:text-[14px] font-bold text-[#202320] mt-1 block truncate">
                             {shortLocation}
                           </span>
                         </button>
                       ) : (
-                        <div className="bg-[#f4f5f4] rounded-[16px] px-3.5 py-3">
-                          <span className="text-[11px] font-medium text-[#8c948a] block">
+                        <div className="bg-[#f4f5f4] rounded-[16px] px-3 py-3 min-w-0">
+                          <span className="text-[11px] font-medium text-[#8c948a] block whitespace-nowrap">
                             장소
                           </span>
-                          <span className="text-[14px] font-bold text-[#202320] mt-1 block truncate">
+                          <span className="text-[13px] sm:text-[14px] font-bold text-[#202320] mt-1 block truncate">
                             {shortLocation}
                           </span>
                         </div>
@@ -2114,12 +2120,12 @@ export const DetailView: React.FC<DetailViewProps> = ({
 
                     {/* 3. 포착 점수 Card (4 Circular Ring Gauges, null -> "—" & 0%) */}
                     <div className="bg-white rounded-[20px] border border-[#e6e9e5] p-4">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5">
-                          <h3 className="text-[15px] font-bold text-[#202320]">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <h3 className="text-[15px] font-bold text-[#202320] whitespace-nowrap">
                             포착 점수
                           </h3>
-                          <span className="px-1.5 py-0.5 rounded-md bg-[#f4f5f4] text-[10px] font-semibold text-[#6d746b]">
+                          <span className="px-1.5 py-0.5 rounded-md bg-[#f4f5f4] text-[10px] font-semibold text-[#6d746b] whitespace-nowrap shrink-0">
                             AI 점수
                           </span>
                           <button
@@ -2143,13 +2149,14 @@ export const DetailView: React.FC<DetailViewProps> = ({
                                   '배율과 배경 분리가 좋을수록 종 동정 정확도와 도감 스티커(누끼) 완성도가 함께 높아집니다.',
                               })
                             }
-                            className="w-4 h-4 rounded-full text-[#8c948a] hover:text-[#202320] flex items-center justify-center cursor-pointer"
+                            className="w-9 h-9 -my-2 -ml-1 rounded-full text-[#8c948a] hover:text-[#202320] hover:bg-[#f4f5f4] flex items-center justify-center cursor-pointer transition-colors shrink-0"
                             title="점수 산출 기준 보기"
+                            aria-label="점수 산출 기준 보기"
                           >
-                            <Info className="w-3.5 h-3.5" />
+                            <Info className="w-4 h-4" />
                           </button>
                         </div>
-                        <span className="text-[12px] font-medium text-[#8c948a] tabular-nums">
+                        <span className="text-[12px] font-medium text-[#8c948a] tabular-nums whitespace-nowrap shrink-0">
                           신뢰도 {confidenceVal}%
                         </span>
                       </div>
@@ -3058,7 +3065,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
                               {/* Slot 1: 계-문-강-목-과 5-step Horizontal Stepper */}
                               {activeSlotObj.taxonomySteps ? (
                                 <div className="pt-0.5 pb-1">
-                                  <div className="grid grid-cols-5 items-center relative">
+                                  <div className="grid grid-cols-5 gap-1 items-start relative">
                                     {/* Connecting horizontal line behind circles */}
                                     <div className="absolute left-[10%] right-[10%] top-[27px] h-[1.5px] bg-[#dfe2dd] z-0" />
                                     {activeSlotObj.taxonomySteps.map((step, idx, arr) => {
@@ -3066,20 +3073,20 @@ export const DetailView: React.FC<DetailViewProps> = ({
                                       return (
                                         <div
                                           key={step.rankKey}
-                                          className="flex flex-col items-center relative z-10 px-0.5"
+                                          className="flex flex-col items-center relative z-10 px-0.5 min-w-0"
                                         >
-                                          <span className="text-[11px] font-medium text-[#8c948a] mb-2">
+                                          <span className="text-[11px] font-medium text-[#8c948a] mb-2 whitespace-nowrap">
                                             {step.rankLabel}
                                           </span>
                                           <div
-                                            className={`w-2.5 h-2.5 rounded-full mb-2 ${
+                                            className={`w-2.5 h-2.5 rounded-full mb-2 shrink-0 ${
                                               isLast
                                                 ? 'bg-[#4c544b]'
                                                 : 'bg-white border-[1.5px] border-[#b8bdb6]'
                                             }`}
                                           />
                                           <span
-                                            className={`text-[11.5px] text-center break-keep leading-tight ${
+                                            className={`w-full text-[11px] text-center break-words leading-[1.25] ${
                                               isLast
                                                 ? 'font-bold text-[#202320]'
                                                 : 'font-medium text-[#202320]'

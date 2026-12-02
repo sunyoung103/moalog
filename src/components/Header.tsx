@@ -25,7 +25,7 @@ export const Header: React.FC<HeaderProps> = ({
       id="app-global-header"
       className="sticky top-0 z-30 bg-[#fbfbfb]/95 backdrop-blur-xs px-4 pt-3 pb-2 transition-all select-none"
     >
-      <div className="max-w-lg mx-auto flex items-center justify-between gap-4">
+      <div className="max-w-4xl mx-auto flex items-center justify-between gap-4">
         {/* Left: Clean Moalog wordmark */}
         <h1
           id="header-main-title"
@@ -41,7 +41,7 @@ export const Header: React.FC<HeaderProps> = ({
               id="btn-header-upgrade"
               type="button"
               onClick={onOpenSubscriptionModal}
-              className="h-9 px-3.5 rounded-full bg-white hover:bg-[#f4fbdd] border border-[#c4eb43] text-[#202320] text-[13px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="h-10 px-3.5 rounded-full bg-white hover:bg-[#f4fbdd] border border-[#c4eb43] text-[#202320] text-[13px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               title="이용권 업그레이드"
             >
               <svg
@@ -64,7 +64,7 @@ export const Header: React.FC<HeaderProps> = ({
               id="btn-header-pro-badge"
               type="button"
               onClick={onOpenSubscriptionModal}
-              className="h-9 px-3.5 rounded-full bg-black text-[#c4eb43] text-[12px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="h-10 px-3.5 rounded-full bg-black text-[#c4eb43] text-[12px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               title="PRO 이용 중"
             >
               <Crown className="w-3.5 h-3.5 fill-current" />
@@ -81,7 +81,7 @@ export const Header: React.FC<HeaderProps> = ({
               }
               setIsSearchOpen(!isSearchOpen);
             }}
-            className={`w-9 h-9 flex items-center justify-center rounded-full border transition-colors cursor-pointer shrink-0 ${
+            className={`w-10 h-10 flex items-center justify-center rounded-full border transition-colors cursor-pointer shrink-0 ${
               isSearchOpen || searchQuery
                 ? 'bg-black text-white border-black'
                 : 'bg-white text-[#202320] border-[#e6e9e5] hover:bg-[#f4f5f4]'
@@ -96,7 +96,7 @@ export const Header: React.FC<HeaderProps> = ({
             id="btn-header-open-settings"
             type="button"
             onClick={onOpenMyPage}
-            className="w-9 h-9 flex items-center justify-center rounded-full bg-white text-[#202320] border border-[#e6e9e5] hover:bg-[#f4f5f4] transition-colors cursor-pointer shrink-0"
+            className="w-10 h-10 flex items-center justify-center rounded-full bg-white text-[#202320] border border-[#e6e9e5] hover:bg-[#f4f5f4] transition-colors cursor-pointer shrink-0"
             title="설정"
             aria-label="설정"
           >
@@ -107,7 +107,7 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Expandable Search Bar */}
       {isSearchOpen && (
-        <div className="max-w-lg mx-auto mt-2.5 animate-fadeIn">
+        <div className="max-w-4xl mx-auto mt-2.5 animate-fadeIn">
           <div className="relative">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#8c948a]" />
             <input
@@ -116,14 +116,14 @@ export const Header: React.FC<HeaderProps> = ({
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder="생물명, 과, 서식지 검색..."
-              className="w-full h-10 pl-10 pr-9 text-[13px] bg-white rounded-xl focus:outline-none text-[#202320] placeholder:text-[#8c948a] border border-[#e6e9e5] focus:border-black transition-colors"
+              className="w-full h-11 pl-10 pr-11 text-[13px] bg-white rounded-xl focus:outline-none text-[#202320] placeholder:text-[#8c948a] border border-[#e6e9e5] focus:border-black transition-colors"
               autoFocus
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => onSearchChange('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#8c948a] hover:text-[#202320] cursor-pointer"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full flex items-center justify-center text-[#8c948a] hover:text-[#202320] hover:bg-[#f4f5f4] cursor-pointer"
                 aria-label="검색어 지우기"
               >
                 <X className="w-4 h-4" />
