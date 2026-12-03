@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Search, Settings, X, Crown } from 'lucide-react';
 import { UserStats } from '../types';
 
@@ -6,6 +6,7 @@ interface HeaderProps {
   collectedCount: number;
   searchQuery: string;
   onSearchChange: (q: string) => void;
+  onCustomSearchClick?: () => void;
   onOpenMyPage: () => void;
   onOpenSubscriptionModal: () => void;
   userStats: UserStats;
@@ -14,11 +15,18 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   searchQuery,
   onSearchChange,
+  onCustomSearchClick,
   onOpenMyPage,
   onOpenSubscriptionModal,
   userStats,
 }) => {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+
+  useEffect(() => {
+    if (onCustomSearchClick && isSearchOpen) {
+      setIsSearchOpen(false);
+    }
+  }, [onCustomSearchClick, isSearchOpen]);
 
   return (
     <header
@@ -76,20 +84,28 @@ export const Header: React.FC<HeaderProps> = ({
             id="btn-header-search-toggle"
             type="button"
             onClick={() => {
+              if (onCustomSearchClick) {
+                onCustomSearchClick();
+                return;
+              }
               if (isSearchOpen && searchQuery) {
                 onSearchChange('');
               }
               setIsSearchOpen(!isSearchOpen);
             }}
             className={`w-10 h-10 flex items-center justify-center rounded-full border transition-colors cursor-pointer shrink-0 ${
-              isSearchOpen || searchQuery
+              !onCustomSearchClick && (isSearchOpen || searchQuery)
                 ? 'bg-black text-white border-black'
                 : 'bg-white text-[#202320] border-[#e6e9e5] hover:bg-[#f4f5f4]'
             }`}
-            aria-label="생물 검색"
-            title="생물 검색"
+            aria-label={onCustomSearchClick ? '리포트 검색 열기' : '생물 검색'}
+            title={onCustomSearchClick ? '리포트 검색' : '생물 검색'}
           >
-            {isSearchOpen ? <X className="w-4 h-4 stroke-[1.8]" /> : <Search className="w-4 h-4 stroke-[1.8]" />}
+            {!onCustomSearchClick && isSearchOpen ? (
+              <X className="w-4 h-4 stroke-[1.8]" />
+            ) : (
+              <Search className="w-4 h-4 stroke-[1.8]" />
+            )}
           </button>
 
           <button

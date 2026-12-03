@@ -162,6 +162,8 @@ export default function App() {
   const [selectedSpecimen, setSelectedSpecimen] = useState<Specimen | null>(null);
   const [isMyPageOpen, setIsMyPageOpen] = useState(false);
   const [isArchiveDetailOpen, setIsArchiveDetailOpen] = useState(false);
+  const [isReportSubTabActive, setIsReportSubTabActive] = useState(false);
+  const [openReportSearchNonce, setOpenReportSearchNonce] = useState(0);
   const [openMapSettingsNonce, setOpenMapSettingsNonce] = useState(0);
   const [isSubscriptionOpen, setIsSubscriptionOpen] = useState(false);
   const [isLoginOpen, setIsLoginOpen] = useState(false);
@@ -271,17 +273,20 @@ export default function App() {
     }
   };
 
+  const evaluateBadgesRef = useRef(evaluateBadgesNow);
+  evaluateBadgesRef.current = evaluateBadgesNow;
+
   useEffect(() => {
-    evaluateBadgesNow();
+    evaluateBadgesRef.current();
   }, [specimens, userStats.streakDays, userStats.exploredHabitats?.length, userAccount?.isLoggedIn]);
 
   useEffect(() => {
     const handleCheckBadgesEvent = () => {
-      evaluateBadgesNow(true);
+      evaluateBadgesRef.current(true);
     };
     window.addEventListener('moalog:check-badges', handleCheckBadgesEvent);
     return () => window.removeEventListener('moalog:check-badges', handleCheckBadgesEvent);
-  });
+  }, []);
 
   // Sync to local storage
   useEffect(() => {
@@ -298,15 +303,53 @@ export default function App() {
     syncHapticsStorage(userStats.hapticsEnabled !== false);
   }, [userStats]);
 
+  // Keep userStats.freeScans strictly synced with active collected count for free users
+  // (covers deletion, restoration, permanent delete, trash empty, pending confirmation, and referral bonuses)
+  useEffect(() => {
+    if (userStats.isProUser) return;
+    const activeCollected = specimens.filter((s) => !s.isDeleted && s.isCollected && !s.isPending).length;
+    const summary = getFreeSlotSummary(userStats, activeCollected);
+    const expectedFreeScans = summary.remainingSlots;
+    if (userStats.freeScans !== expectedFreeScans) {
+      setUserStats((prev) =>
+        prev.isProUser || prev.freeScans === expectedFreeScans
+          ? prev
+          : { ...prev, freeScans: expectedFreeScans }
+      );
+    }
+  }, [
+    specimens,
+    userStats.isProUser,
+    userStats.freeScans,
+    userStats.inviteeBonusClaimed,
+    userStats.referralInvites,
+  ]);
+
   useEffect(() => {
     try {
       localStorage.setItem('moalog_user_account', JSON.stringify(userAccount));
     } catch {}
   }, [userAccount]);
 
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 3000);
   };
 
   // Non-badge Easter Eggs evaluator (Pure live-lens time-of-day + 10th live observation per species)
@@ -497,6 +540,33 @@ export default function App() {
       prevMatch.observations?.length === updated.observations?.length &&
       prevMatch.locationCoord?.name === updated.locationCoord?.name;
 
+    const isConfirmingPendingToCollected =
+      Boolean(prevMatch?.isPending) && !updated.isPending && updated.isCollected && !updated.isDeleted;
+
+    if (isConfirmingPendingToCollected && !userStats.isProUser) {
+      const currentCollected = specimens.filter((s) => s.isCollected && !s.isPending && !s.isDeleted);
+      const alreadySameSpecies = currentCollected.some(
+        (s) => s.id !== updated.id && s.koreanName === updated.koreanName
+      );
+      const slotSummary = getFreeSlotSummary(userStats, currentCollected.length);
+      const { under14: isUnder14User } = getUnder14DesignFlags(userAccount);
+
+      if (!alreadySameSpecies && currentCollected.length >= slotSummary.totalFreeSlots) {
+        if (!userAccount.isLoggedIn) {
+          showToast('로그인하면 더 많은 생물을 기록할 수 있어요!');
+          setIsLoginOpen(true);
+          return;
+        }
+        showToast(
+          !isUnder14User && slotSummary.canEarnMoreInvites
+            ? `무료 도감 ${slotSummary.totalFreeSlots}칸이 찼습니다. 친구 초대로 +1칸 받거나 이용권을 확인해 보세요.`
+            : `무료 도감 ${slotSummary.totalFreeSlots}칸이 모두 찼습니다. 이용권을 구독해주세요.`
+        );
+        setIsSubscriptionOpen(true);
+        return;
+      }
+    }
+
     const normalized =
       updated.observations && updated.observations.length > 0
         ? normalizeSpecimenObservations(updated.observations, updated.originalImage)
@@ -615,8 +685,18 @@ export default function App() {
   };
 
   const handleRestoreSpecimen = (specimenId: string) => {
-    setSpecimens((prev) => 
-      prev.map((s) => s.id === specimenId ? { ...s, isDeleted: false, deletedAt: undefined } : s)
+    const target = specimens.find((s) => s.id === specimenId);
+    if (target && target.isCollected && !target.isPending && !userStats.isProUser) {
+      const currentCollected = specimens.filter((s) => s.isCollected && !s.isPending && !s.isDeleted);
+      const slotSummary = getFreeSlotSummary(userStats, currentCollected.length);
+      if (currentCollected.length >= slotSummary.totalFreeSlots) {
+        showToast(`무료 도감 ${slotSummary.totalFreeSlots}칸이 모두 차 있어 복구할 수 없어요.`);
+        setIsSubscriptionOpen(true);
+        return;
+      }
+    }
+    setSpecimens((prev) =>
+      prev.map((s) => (s.id === specimenId ? { ...s, isDeleted: false, deletedAt: undefined } : s))
     );
     showToast('기록이 복구되었습니다.');
   };
@@ -640,61 +720,54 @@ export default function App() {
 
   // Add observation log to existing specimen (preserves single existing representative image)
   const handleAddObservation = (specimenId: string, observation: Observation) => {
-    setSpecimens((prev) =>
-      prev.map((s) => {
-        if (s.id === specimenId) {
-          const existingObs = s.observations && s.observations.length > 0 ? [...s.observations] : [];
-          if (existingObs.length === 0 && s.originalImage) {
-            existingObs.push({
-              id: `obs-origin-${s.id}`,
-              date: new Date().toISOString().split('T')[0].replace(/-/g, '.'),
-              time: '10:00',
-              location: s.locationCoord?.name || s.habitatType || '야생 생태 관찰지',
-              weather: '☀️ 맑음',
-              temperature: '24°C',
-              photoUrl: s.originalImage,
-              isRepresentative: true,
-              memo: '대표 관찰 사진 포착',
-            });
-          }
-          const hasExistingRep = existingObs.length > 0;
-          const nextObsItem: Observation = {
-            ...observation,
-            isRepresentative: !hasExistingRep,
-          };
-          const combined = [...existingObs, nextObsItem];
-          const normalized = normalizeSpecimenObservations(
-            combined,
-            hasExistingRep ? s.originalImage : nextObsItem.photoUrl
-          );
-          const updated: Specimen = {
-            ...s,
-            originalImage: normalized.representativeUrl || s.originalImage || nextObsItem.photoUrl,
-            observations: normalized.observations,
-          };
-          if (selectedSpecimen?.id === specimenId) {
-            setSelectedSpecimen(updated);
-          }
-          const queuedPopups: EasterEggPopupItem[] = [];
-          setUserStats((statsPrev) => {
-            const eggResult = evaluateNonBadgeEasterEggs(updated, nextObsItem, statsPrev);
-            if (eggResult.newPopups.length > 0) {
-              queuedPopups.push(...eggResult.newPopups);
-            }
-            return {
-              ...statsPrev,
-              unlockedEasterEggs: eggResult.nextUnlockedEasterEggs,
-              milestone10SpeciesIds: eggResult.nextMilestone10SpeciesIds,
-            };
-          });
-          if (queuedPopups.length > 0) {
-            setEasterEggQueue((q) => [...q, ...queuedPopups]);
-          }
-          return updated;
-        }
-        return s;
-      })
+    const target = specimens.find((s) => s.id === specimenId);
+    if (!target) return;
+
+    const existingObs = target.observations && target.observations.length > 0 ? [...target.observations] : [];
+    if (existingObs.length === 0 && target.originalImage) {
+      existingObs.push({
+        id: `obs-origin-${target.id}`,
+        date: new Date().toISOString().split('T')[0].replace(/-/g, '.'),
+        time: '10:00',
+        location: target.locationCoord?.name || target.habitatType || '야생 생태 관찰지',
+        weather: '☀️ 맑음',
+        temperature: '24°C',
+        photoUrl: target.originalImage,
+        isRepresentative: true,
+        memo: '대표 관찰 사진 포착',
+      });
+    }
+    const hasExistingRep = existingObs.length > 0;
+    const nextObsItem: Observation = {
+      ...observation,
+      isRepresentative: !hasExistingRep,
+    };
+    const combined = [...existingObs, nextObsItem];
+    const normalized = normalizeSpecimenObservations(
+      combined,
+      hasExistingRep ? target.originalImage : nextObsItem.photoUrl
     );
+    const updated: Specimen = {
+      ...target,
+      originalImage: normalized.representativeUrl || target.originalImage || nextObsItem.photoUrl,
+      observations: normalized.observations,
+    };
+
+    setSpecimens((prev) => prev.map((s) => (s.id === specimenId ? updated : s)));
+    setSelectedSpecimen((prev) => (prev?.id === specimenId ? updated : prev));
+
+    const eggPreview = evaluateNonBadgeEasterEggs(updated, nextObsItem, userStats);
+    setUserStats((statsPrev) => {
+      const eggResult = evaluateNonBadgeEasterEggs(updated, nextObsItem, statsPrev);
+      return {
+        ...statsPrev,
+        unlockedEasterEggs: eggResult.nextUnlockedEasterEggs,
+        milestone10SpeciesIds: eggResult.nextMilestone10SpeciesIds,
+      };
+    });
+    if (eggPreview.newPopups.length > 0) {
+      setEasterEggQueue((q) => [...q, ...eggPreview.newPopups]);
+    }
     showToast('새로운 관찰 기록이 추가되었습니다.');
   };
 
@@ -898,6 +971,9 @@ export default function App() {
           collectedCount={collectedCount}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
+          onCustomSearchClick={
+            isReportSubTabActive ? () => setOpenReportSearchNonce((n) => n + 1) : undefined
+          }
           onOpenMyPage={() => setIsMyPageOpen(true)}
           onOpenSubscriptionModal={() => setIsSubscriptionOpen(true)}
           userStats={userStats}
@@ -929,6 +1005,8 @@ export default function App() {
             userAccount={userAccount}
             onOpenLoginModal={() => setIsLoginOpen(true)}
             onDetailCategoryChange={setIsArchiveDetailOpen}
+            onSubTabChange={(tab) => setIsReportSubTabActive(tab === 'report')}
+            openReportSearchNonce={openReportSearchNonce}
           />
         )}
 

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ChevronRight,
   ChevronLeft,
@@ -38,6 +38,7 @@ interface ReportViewProps {
   userStats: UserStats;
   userAccount?: UserAccount;
   searchQuery?: string;
+  openSearchNonce?: number;
   onClearSearch?: () => void;
   onSwitchToCollection?: () => void;
   onUpdatePersona: (persona: NaturalistPersona) => void;
@@ -142,6 +143,7 @@ export const ReportView: React.FC<ReportViewProps> = ({
   userStats,
   userAccount,
   searchQuery = '',
+  openSearchNonce = 0,
   onClearSearch,
   onSwitchToCollection,
   onUpdatePersona,
@@ -155,7 +157,17 @@ export const ReportView: React.FC<ReportViewProps> = ({
   const [shareBadgeModal, setShareBadgeModal] = useState<EvaluatedBadge | null>(null);
   const [selectedMonthSlot, setSelectedMonthSlot] = useState<{ ymKey: string; y: number; m: number } | null>(null);
   const [selectedKeywordTag, setSelectedKeywordTag] = useState<string | null>(null);
+  const [isReportSearchOpen, setIsReportSearchOpen] = useState(false);
+  const [reportSearchText, setReportSearchText] = useState('');
   const [localToast, setLocalToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (openSearchNonce > 0) {
+      setSelectedMonthSlot(null);
+      setSelectedKeywordTag(null);
+      setIsReportSearchOpen(true);
+    }
+  }, [openSearchNonce]);
 
   const triggerToast = (msg: string) => {
     setLocalToast(msg);
@@ -387,7 +399,7 @@ export const ReportView: React.FC<ReportViewProps> = ({
     return Object.values(tagCountMap).sort((a, b) => b.count - a.count);
   }, [collectedList]);
 
-  const trimmedReportQuery = searchQuery.trim();
+  const trimmedReportQuery = (reportSearchText || '').trim();
   const reportSearchResults = useMemo(() => {
     const q = trimmedReportQuery.toLowerCase();
     if (!q) {
@@ -757,158 +769,6 @@ export const ReportView: React.FC<ReportViewProps> = ({
       )}
 
       {/* ========================================================
-          0. REPORT SEARCH RESULTS (Active when Header searchQuery is set)
-          ======================================================== */}
-      {trimmedReportQuery && (
-        <section className="bg-white rounded-[20px] border border-[#e6e9e5] p-4 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <Search className="w-4 h-4 text-[#626961] shrink-0" />
-              <h3 className="text-[15px] font-bold text-[#202320] truncate">
-                '{trimmedReportQuery}' 리포트 검색 결과 {totalReportSearchHits}건
-              </h3>
-            </div>
-            {onClearSearch && (
-              <button
-                type="button"
-                onClick={onClearSearch}
-                className="text-xs font-semibold text-[#626961] hover:text-[#202320] px-2.5 py-1 rounded-lg bg-[#f4f5f4] hover:bg-[#e6e9e5] shrink-0 cursor-pointer"
-              >
-                지우기
-              </button>
-            )}
-          </div>
-
-          {totalReportSearchHits === 0 ? (
-            <div className="py-5 text-center space-y-3 border-t border-[#efefef]">
-              <p className="text-xs text-[#626961]">
-                일치하는 관찰 생물, 탐험 키워드, 뱃지가 아직 없어요.
-              </p>
-              <div className="flex items-center justify-center gap-2">
-                {onClearSearch && (
-                  <button
-                    type="button"
-                    onClick={onClearSearch}
-                    className="h-9 px-3.5 rounded-xl bg-black text-white text-xs font-bold cursor-pointer"
-                  >
-                    전체 리포트 보기
-                  </button>
-                )}
-                {onSwitchToCollection && (
-                  <button
-                    type="button"
-                    onClick={onSwitchToCollection}
-                    className="h-9 px-3.5 rounded-xl bg-[#f4f5f4] hover:bg-[#e6e9e5] text-[#202320] text-xs font-bold cursor-pointer"
-                  >
-                    나의 도감으로 이동
-                  </button>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-4 border-t border-[#efefef] pt-3.5">
-              {reportSearchResults.matchedSpecimens.length > 0 && (
-                <div className="space-y-2">
-                  <p className="text-xs font-semibold text-[#626961] tabular-nums">
-                    관찰 생물 · {reportSearchResults.matchedSpecimens.length}종
-                  </p>
-                  <div className="space-y-2">
-                    {reportSearchResults.matchedSpecimens.map((sp) => {
-                      const thumb = sp.originalImage || sp.stickerImage || sp.observations?.[0]?.photoUrl;
-                      const obsCount = Math.max(1, sp.observations?.length || 1);
-                      const score = getSpecimenScore(sp);
-                      return (
-                        <button
-                          key={sp.id}
-                          type="button"
-                          onClick={() => onSelectSpecimen(sp)}
-                          className="w-full rounded-2xl bg-[#fbfbfb] border border-[#e6e9e5] hover:border-[#cfd4ce] p-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-11 h-11 rounded-xl bg-[#f4f5f4] overflow-hidden shrink-0 flex items-center justify-center">
-                              {thumb ? (
-                                <img
-                                  src={thumb}
-                                  alt={sp.koreanName}
-                                  referrerPolicy="no-referrer"
-                                  className="w-full h-full object-cover"
-                                />
-                              ) : (
-                                <Camera className="w-4 h-4 text-[#8c948a]" />
-                              )}
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-[14px] font-bold text-[#202320] block truncate">
-                                {sp.koreanName}
-                              </span>
-                              <span className="text-xs text-[#8c948a] block truncate tabular-nums">
-                                {getSpeciesTaxonomyCategoryLabel(sp.category)} · 포착 {obsCount}회 · {getScoreGrade(score)}등급
-                              </span>
-                            </div>
-                          </div>
-                          <ChevronRight className="w-4 h-4 text-[#8c948a] shrink-0" />
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {reportSearchResults.matchedKeywords.length > 0 && (
-                <div className="space-y-2">
-                  <p className="text-xs font-semibold text-[#626961] tabular-nums">
-                    탐험 키워드 · {reportSearchResults.matchedKeywords.length}개
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {reportSearchResults.matchedKeywords.map((kw) => (
-                      <button
-                        key={kw.tag}
-                        type="button"
-                        onClick={() => setSelectedKeywordTag(kw.tag)}
-                        className="px-3 py-1.5 rounded-xl bg-[#f4f5f4] hover:bg-[#e6e9e5] text-xs font-bold text-[#202320] cursor-pointer tabular-nums"
-                      >
-                        {kw.tag} · {kw.count}회
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {reportSearchResults.matchedBadges.length > 0 && (
-                <div className="space-y-2">
-                  <p className="text-xs font-semibold text-[#626961] tabular-nums">
-                    관련 뱃지 · {reportSearchResults.matchedBadges.length}개
-                  </p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {reportSearchResults.matchedBadges.map((b) => (
-                      <button
-                        key={b.id}
-                        type="button"
-                        onClick={() => setSelectedBadgeModal(b)}
-                        className="p-2.5 rounded-xl bg-[#fbfbfb] border border-[#e6e9e5] hover:border-[#cfd4ce] flex items-center gap-2.5 text-left cursor-pointer"
-                      >
-                        <span className={`text-lg shrink-0 ${b.isUnlocked ? '' : 'grayscale opacity-45'}`}>
-                          {b.icon}
-                        </span>
-                        <div className="min-w-0">
-                          <span className="text-xs font-bold text-[#202320] block truncate">
-                            {b.title}
-                          </span>
-                          <span className="text-[11px] text-[#8c948a] block truncate">
-                            {b.isUnlocked ? '획득 완료' : '미획득'}
-                          </span>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* ========================================================
           1. EXPLORER LEVEL & ECOLOGICAL KPI SUMMARY (D-01)
           ======================================================== */}
       <section className="space-y-3">
@@ -916,14 +776,25 @@ export const ReportView: React.FC<ReportViewProps> = ({
           <h2 className="text-[22px] font-bold tracking-tight text-[#202320] truncate">
             {titleInfo.activeTitle}
           </h2>
-          <button
-            type="button"
-            onClick={() => setIsPersonaModalOpen(true)}
-            className="inline-flex items-center gap-0.5 text-xs font-semibold text-[#626961] hover:text-[#202320] bg-[#f4f5f4] hover:bg-[#e6e9e5] px-3 py-2 rounded-lg transition-colors cursor-pointer shrink-0 min-h-[36px] whitespace-nowrap"
-          >
-            <span>유형 변경</span>
-            <ChevronRight className="w-3.5 h-3.5 text-[#8c948a]" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsReportSearchOpen(true)}
+              className="w-10 h-10 rounded-full bg-white border border-[#e6e9e5] hover:border-[#cfd4ce] flex items-center justify-center text-[#626961] hover:text-[#202320] transition-colors cursor-pointer"
+              aria-label="리포트 검색"
+              title="리포트 검색"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsPersonaModalOpen(true)}
+              className="inline-flex items-center gap-0.5 text-xs font-semibold text-[#626961] hover:text-[#202320] bg-[#f4f5f4] hover:bg-[#e6e9e5] px-3 py-2 rounded-lg transition-colors cursor-pointer shrink-0 min-h-[40px] whitespace-nowrap"
+            >
+              <span>유형 변경</span>
+              <ChevronRight className="w-3.5 h-3.5 text-[#8c948a]" />
+            </button>
+          </div>
         </div>
 
         {/* Focused Level & XP Card (no redundant species goal gauge) */}
@@ -1404,7 +1275,8 @@ export const ReportView: React.FC<ReportViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShareBadgeModal(null)}
-                  className="w-8 h-8 rounded-full bg-[#f4f5f4] flex items-center justify-center text-[#626961] cursor-pointer"
+                  className="w-10 h-10 rounded-full bg-[#f4f5f4] hover:bg-[#e6e9e5] flex items-center justify-center text-[#626961] cursor-pointer"
+                  aria-label="닫기"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1497,7 +1369,8 @@ export const ReportView: React.FC<ReportViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsPersonaModalOpen(false)}
-                  className="w-8 h-8 rounded-full bg-[#f4f5f4] flex items-center justify-center text-[#626961] hover:text-[#202320] cursor-pointer"
+                  className="w-10 h-10 rounded-full bg-[#f4f5f4] hover:bg-[#e6e9e5] flex items-center justify-center text-[#626961] hover:text-[#202320] cursor-pointer"
+                  aria-label="닫기"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1535,6 +1408,306 @@ export const ReportView: React.FC<ReportViewProps> = ({
                     </button>
                   );
                 })}
+              </div>
+            </motion.div>
+          </div>
+        )}
+
+        {/* Dedicated Report Search Modal */}
+        {isReportSearchOpen && (
+          <div
+            className="fixed inset-0 z-[260] flex items-end sm:items-center justify-center bg-black/40 backdrop-blur-[2px] sm:p-4"
+            onClick={() => setIsReportSearchOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 24 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 24 }}
+              transition={{ duration: 0.2 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg bg-white rounded-t-[24px] sm:rounded-[24px] border border-[#e6e9e5] shadow-2xl flex flex-col max-h-[86vh] overflow-hidden"
+            >
+              {/* Modal Header + Sticky Search Input */}
+              <div className="p-4 border-b border-[#efefef] space-y-3 bg-white shrink-0">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-[17px] font-bold text-[#202320]">리포트 검색</h3>
+                    <p className="text-xs text-[#8c948a]">
+                      관찰 생물, 탐험 키워드, 획득 뱃지를 한 번에 찾아요
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsReportSearchOpen(false)}
+                    className="w-10 h-10 rounded-full bg-[#f4f5f4] hover:bg-[#e6e9e5] flex items-center justify-center text-[#626961] cursor-pointer shrink-0"
+                    aria-label="리포트 검색 닫기"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="relative flex items-center">
+                  <Search className="w-4 h-4 text-[#8c948a] absolute left-3.5 pointer-events-none" />
+                  <input
+                    type="text"
+                    autoFocus
+                    value={reportSearchText}
+                    onChange={(e) => setReportSearchText(e.target.value)}
+                    placeholder="생물 이름, 서식지, 키워드, 뱃지 검색..."
+                    className="w-full h-11 pl-10 pr-10 rounded-2xl bg-[#f4f5f4] border border-transparent focus:border-[#cfd4ce] focus:bg-white text-[14px] font-medium text-[#202320] placeholder-[#8c948a] outline-none transition-colors"
+                  />
+                  {reportSearchText && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReportSearchText('');
+                        onClearSearch?.();
+                      }}
+                      className="w-8 h-8 rounded-full hover:bg-[#e6e9e5] flex items-center justify-center text-[#626961] absolute right-1.5 cursor-pointer"
+                      aria-label="검색어 지우기"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Scrollable Search Body */}
+              <div className="p-4 overflow-y-auto space-y-5 flex-1">
+                {!trimmedReportQuery ? (
+                  <div className="space-y-5">
+                    {/* Quick Keyword Suggestions */}
+                    {capturedTagStats.length > 0 && (
+                      <div className="space-y-2.5">
+                        <p className="text-xs font-semibold text-[#626961]">추천 탐험 키워드</p>
+                        <div className="flex flex-wrap gap-2">
+                          {capturedTagStats.slice(0, 8).map((kw) => (
+                            <button
+                              key={kw.tag}
+                              type="button"
+                              onClick={() => setReportSearchText(kw.tag)}
+                              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#f4f5f4] hover:bg-[#e6e9e5] text-xs font-semibold text-[#202320] cursor-pointer tabular-nums"
+                            >
+                              {kw.tag} · {kw.count}회
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Quick Recent Species */}
+                    {collectedList.length > 0 ? (
+                      <div className="space-y-2.5">
+                        <p className="text-xs font-semibold text-[#626961] tabular-nums">
+                          최근 관찰 생물 · {collectedList.length}종
+                        </p>
+                        <div className="space-y-2">
+                          {collectedList.slice(0, 4).map((sp) => {
+                            const thumb = sp.originalImage || sp.stickerImage || sp.observations?.[0]?.photoUrl;
+                            const obsCount = Math.max(1, sp.observations?.length || 1);
+                            const score = getSpecimenScore(sp);
+                            return (
+                              <button
+                                key={sp.id}
+                                type="button"
+                                onClick={() => {
+                                  setIsReportSearchOpen(false);
+                                  onSelectSpecimen(sp);
+                                }}
+                                className="w-full rounded-2xl bg-[#fbfbfb] border border-[#e6e9e5] hover:border-[#cfd4ce] p-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                              >
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div className="w-11 h-11 rounded-xl bg-[#f4f5f4] overflow-hidden shrink-0 flex items-center justify-center">
+                                    {thumb ? (
+                                      <img
+                                        src={thumb}
+                                        alt={sp.koreanName}
+                                        referrerPolicy="no-referrer"
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <Camera className="w-4 h-4 text-[#8c948a]" />
+                                    )}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <span className="text-[14px] font-bold text-[#202320] block truncate">
+                                      {getSpeciesPrimaryName(sp, userStats?.language)}
+                                    </span>
+                                    <span className="text-xs text-[#8c948a] block truncate tabular-nums">
+                                      {getSpeciesTaxonomyCategoryLabel(sp.category)} · 포착 {obsCount}회 · {getScoreGrade(score)}등급
+                                    </span>
+                                  </div>
+                                </div>
+                                <ChevronRight className="w-4 h-4 text-[#8c948a] shrink-0" />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="py-6 text-center space-y-3 bg-[#fbfbfb] rounded-2xl border border-[#efefef]">
+                        <p className="text-xs text-[#626961]">
+                          아직 수집된 생물이 없어요. 첫 야생 생물을 포착해 보세요!
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsReportSearchOpen(false);
+                            onOpenLens();
+                          }}
+                          className="h-10 px-4 rounded-xl bg-black text-white text-xs font-bold cursor-pointer"
+                        >
+                          자연 카메라 열기
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : totalReportSearchHits === 0 ? (
+                  <div className="py-10 text-center space-y-3">
+                    <p className="text-[14px] font-bold text-[#202320]">
+                      '{trimmedReportQuery}'에 맞는 리포트 기록이 없어요
+                    </p>
+                    <p className="text-xs text-[#8c948a]">
+                      다른 생물 이름, 서식지, 키워드 또는 뱃지 이름으로 검색해 보세요.
+                    </p>
+                    <div className="flex items-center justify-center gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReportSearchText('');
+                          onClearSearch?.();
+                        }}
+                        className="h-10 px-4 rounded-xl bg-black text-white text-xs font-bold cursor-pointer"
+                      >
+                        검색어 지우기
+                      </button>
+                      {onSwitchToCollection && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsReportSearchOpen(false);
+                            onSwitchToCollection();
+                          }}
+                          className="h-10 px-4 rounded-xl bg-[#f4f5f4] hover:bg-[#e6e9e5] text-[#202320] text-xs font-bold cursor-pointer"
+                        >
+                          나의 도감으로 이동
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-5">
+                    <p className="text-xs font-semibold text-[#626961] tabular-nums">
+                      총 {totalReportSearchHits}건의 기록을 찾았어요
+                    </p>
+
+                    {reportSearchResults.matchedSpecimens.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-xs font-semibold text-[#626961] tabular-nums">
+                          관찰 생물 · {reportSearchResults.matchedSpecimens.length}종
+                        </p>
+                        <div className="space-y-2">
+                          {reportSearchResults.matchedSpecimens.map((sp) => {
+                            const thumb = sp.originalImage || sp.stickerImage || sp.observations?.[0]?.photoUrl;
+                            const obsCount = Math.max(1, sp.observations?.length || 1);
+                            const score = getSpecimenScore(sp);
+                            return (
+                              <button
+                                key={sp.id}
+                                type="button"
+                                onClick={() => {
+                                  setIsReportSearchOpen(false);
+                                  onSelectSpecimen(sp);
+                                }}
+                                className="w-full rounded-2xl bg-[#fbfbfb] border border-[#e6e9e5] hover:border-[#cfd4ce] p-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                              >
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div className="w-11 h-11 rounded-xl bg-[#f4f5f4] overflow-hidden shrink-0 flex items-center justify-center">
+                                    {thumb ? (
+                                      <img
+                                        src={thumb}
+                                        alt={sp.koreanName}
+                                        referrerPolicy="no-referrer"
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <Camera className="w-4 h-4 text-[#8c948a]" />
+                                    )}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <span className="text-[14px] font-bold text-[#202320] block truncate">
+                                      {getSpeciesPrimaryName(sp, userStats?.language)}
+                                    </span>
+                                    <span className="text-xs text-[#8c948a] block truncate tabular-nums">
+                                      {getSpeciesTaxonomyCategoryLabel(sp.category)} · 포착 {obsCount}회 · {getScoreGrade(score)}등급
+                                    </span>
+                                  </div>
+                                </div>
+                                <ChevronRight className="w-4 h-4 text-[#8c948a] shrink-0" />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {reportSearchResults.matchedKeywords.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-xs font-semibold text-[#626961] tabular-nums">
+                          탐험 키워드 · {reportSearchResults.matchedKeywords.length}개
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {reportSearchResults.matchedKeywords.map((kw) => (
+                            <button
+                              key={kw.tag}
+                              type="button"
+                              onClick={() => {
+                                setIsReportSearchOpen(false);
+                                setSelectedKeywordTag(kw.tag);
+                              }}
+                              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#f4f5f4] hover:bg-[#e6e9e5] text-xs font-bold text-[#202320] cursor-pointer tabular-nums"
+                            >
+                              {kw.tag} · {kw.count}회
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {reportSearchResults.matchedBadges.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-xs font-semibold text-[#626961] tabular-nums">
+                          관련 뱃지 · {reportSearchResults.matchedBadges.length}개
+                        </p>
+                        <div className="grid grid-cols-2 gap-2">
+                          {reportSearchResults.matchedBadges.map((b) => (
+                            <button
+                              key={b.id}
+                              type="button"
+                              onClick={() => {
+                                setIsReportSearchOpen(false);
+                                setSelectedBadgeModal(b);
+                              }}
+                              className="p-2.5 rounded-xl bg-[#fbfbfb] border border-[#e6e9e5] hover:border-[#cfd4ce] flex items-center gap-2.5 text-left cursor-pointer"
+                            >
+                              <span className={`text-lg shrink-0 ${b.isUnlocked ? '' : 'grayscale opacity-45'}`}>
+                                {b.icon}
+                              </span>
+                              <div className="min-w-0">
+                                <span className="text-xs font-bold text-[#202320] block truncate">
+                                  {b.title}
+                                </span>
+                                <span className="text-[11px] text-[#8c948a] block truncate">
+                                  {b.isUnlocked ? '획득 완료' : '미획득'}
+                                </span>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </motion.div>
           </div>

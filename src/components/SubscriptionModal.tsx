@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Check,
@@ -35,7 +35,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
   onSubscribe,
   onShowToast,
 }) => {
-  const isSubscribed = Boolean(userStats.isProUser && userAccount?.isLoggedIn);
+  const isSubscribed = Boolean(userStats.isProUser);
   const [currentStep, setCurrentStep] = useState<'compare' | 'select' | 'success' | 'manage'>(() => {
     return isSubscribed ? 'manage' : 'select';
   });
@@ -43,6 +43,14 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
   const [selectedPlan, setSelectedPlan] = useState<'yearly' | 'monthly' | 'lifetime'>('yearly');
   const [isProcessing, setIsProcessing] = useState(false);
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setCurrentStep(isSubscribed ? 'manage' : 'select');
+      setIsCancelModalOpen(false);
+      setIsProcessing(false);
+    }
+  }, [isOpen, isSubscribed]);
 
   if (!isOpen) return null;
 
@@ -82,7 +90,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
   return (
     <div
       id="subscription-paywall-modal"
-      className="fixed inset-0 z-60 bg-black/50 backdrop-blur-xs flex flex-col justify-end sm:justify-center items-center p-0 sm:p-4 select-none"
+      className="fixed inset-0 z-[110] bg-black/50 backdrop-blur-xs flex flex-col justify-end sm:justify-center items-center p-0 sm:p-4 select-none"
       onClick={onClose}
     >
       <motion.div

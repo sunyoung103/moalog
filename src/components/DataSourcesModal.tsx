@@ -47,7 +47,7 @@ const DATA_SOURCE_GROUPS = [
       },
       {
         name: 'iNaturalist · GBIF 관찰 기록',
-        detail: '월별 출현 시즌 · 관찰 통계 집계 (CC BY 4.0)',
+        detail: '월별 관찰 빈도 · 통계 집계 (CC BY 4.0)',
         href: 'https://www.inaturalist.org',
       },
       {

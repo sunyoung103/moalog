@@ -453,7 +453,7 @@ export const EditSpecimenModal: React.FC<EditSpecimenModalProps> = ({
   return (
     <div
       id="edit-specimen-modal-backdrop"
-      className="fixed inset-0 z-60 bg-stone-950/70 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-[65] bg-stone-950/70 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
       <motion.div
@@ -476,7 +476,8 @@ export const EditSpecimenModal: React.FC<EditSpecimenModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-full text-stone-400 hover:text-stone-900 hover:bg-stone-100 transition-colors cursor-pointer"
+            className="w-10 h-10 rounded-full text-stone-400 hover:text-stone-900 hover:bg-stone-100 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            aria-label="닫기"
           >
             <X className="w-5 h-5" />
           </button>

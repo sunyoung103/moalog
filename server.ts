@@ -108,6 +108,7 @@ async function generateContentWithFallback(
 
 // In-memory Caches to optimize quota usage and avoid repeated API calls
 const ecologyDetailsCache = new Map<string, any>();
+const seasonHeadlineCache = new Map<string, string>();
 
 // Sanitized Anonymous Memo Share Store (/m/{code})
 interface SanitizedSharedMemo {
@@ -149,8 +150,10 @@ function loadSharedMemosFromDisk() {
 
 function persistSharedMemosToDisk() {
   try {
-    const entries = Array.from(sharedMemoStore.values()).slice(-500);
-    fs.writeFileSync(SHARED_MEMO_STORE_PATH, JSON.stringify(entries), "utf-8");
+    const entries = Array.from(sharedMemoStore.values()).slice(-5000);
+    const tmpPath = `${SHARED_MEMO_STORE_PATH}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(entries), "utf-8");
+    fs.renameSync(tmpPath, SHARED_MEMO_STORE_PATH);
   } catch {
     // Ignore disk write error
   }
@@ -343,6 +346,7 @@ app.post("/api/identify", async (req, res) => {
 2. 자연 생물(식물, 곤충, 조류, 균류, 동물 등)이 보이지 않거나 사물/음식/건물/빈 풍경/판별 불가 상태라면 hasOrganism: false, koreanName: "", confidence: 0~25로 반환하세요.
 3. 생물이 보이면 가장 유력한 종(koreanName, scientificName, category, family, genus, confidence 0~99)과 함께, 사용자가 직접 비교해 고를 수 있도록 혼동하기 쉬운 유사 후보 2~3개(candidates)를 각각 keyIdentification(구별 포인트 1문장) 및 tags와 함께 반환하세요.
 4. category는 반드시 다음 11개 중 하나여야 합니다: 'plants' | 'insects' | 'birds' | 'fungi' | 'arachnids' | 'mollusks' | 'crustaceans' | 'mammals' | 'amphibians' | 'reptiles' | 'fishes'
+5. seasonalTip에는 '제철'처럼 음식·농산물에 쓰는 단어를 사용하지 말고, 분류군에 맞는 자연 관찰 표현(예: "9월에 자주 목격돼요", "봄철 개화기에 자주 보여요")을 사용하세요.
 
 ${personaContext}`;
 
@@ -656,6 +660,9 @@ app.post("/api/analyze-photo-art", async (req, res) => {
 - total: scale + gaze + background + sharpness 의 합계 (0~100)
 - grade: 'S' (90~100점) | 'A' (80~89점) | 'B' (68~79점) | 'C' (52~67점) | 'D' (38~51점: 피사체 일치 저품질/구도 미흡 46~51점 구간 포함, 또는 불일치 38~45점) | 'F' (0~37점: 동정 불가·심각한 불일치)
 - stars: 1 ~ 5
+
+[용어 금지]:
+- 야생 생물을 설명할 때 식재료·음식 표현인 '제철', '제철이에요' 등을 절대 사용하지 말고 '개화기', '번식기', '활동기', '자주 목격되는 시기' 등 생물 생태에 맞는 표현을 사용하세요.
 `;
 
     let contents: any;
@@ -800,7 +807,7 @@ app.post("/api/ecology-details", async (req, res) => {
   } = req.body;
 
   const effectiveTaxonId = taxonId || id || "";
-  const cacheKey = `${koreanName.trim().toLowerCase()}_${(scientificName || '').trim().toLowerCase()}_${category}_${persona}_${effectiveTaxonId}`;
+  const cacheKey = `v2_${koreanName.trim().toLowerCase()}_${(scientificName || '').trim().toLowerCase()}_${category}_${persona}_${effectiveTaxonId}`;
   if (ecologyDetailsCache.has(cacheKey)) {
     return res.json({
       success: true,
@@ -825,9 +832,10 @@ app.post("/api/ecology-details", async (req, res) => {
     }
 
     const systemPrompt = `당신은 대한민국 국립생물자원관(NIBR) 및 세계생물다양성정보기구(GBIF) 기준의 생물생태학 전문 수석 연구원입니다.
-생물종 이름, 학명, 카테고리 분류군에 맞춰 생태 백과 도감의 모든 세부 요소(관찰 및 촬영 팁, 장비 추천, 탐사 에티켓, 핵심 식별 포인트, 생태 주기, 카테고리별 특화 정보)를 정밀 분석하여 JSON 형식으로 반환하세요. 사실 근거 없는 문장 금지.`;
+생물종 이름, 학명, 카테고리 분류군에 맞춰 생태 백과 도감의 모든 세부 요소(관찰 및 촬영 팁, 장비 추천, 탐사 에티켓, 핵심 식별 포인트, 생태 주기, 카테고리별 특화 정보)를 정밀 분석하여 JSON 형식으로 반환하세요. 사실 근거 없는 문장 금지.
+특히 관찰 시기를 작성할 때는 음식·수확물에 쓰는 '제철'이라는 단어를 절대 사용하지 말고, 분류군에 맞게 "~월에 자주 목격돼요", "~월 개화기에 자주 보여요", "~월~월 사이 활발히 활동해요" 같은 자연 생태 관찰 표현을 사용하세요.`;
 
-    const promptText = `생물종 [${koreanName}] (학명: ${scientificName}, 분류군: ${category}, 과: ${family}, TaxonID: ${effectiveTaxonId})의 실전 탐사 백과 데이터를 NIBR 기준에 맞춰 세밀하게 JSON으로 도출해주세요. 특히 'keyIdentification' 필드는 모호한 주관적 인상이나 단순 목격담을 배제하고, [${category}] 분류군의 학술적이고 고유한 '형태 형질(Morphological Traits)'을 전문 생물학 용어위주로 명확히 서술하세요. 'taxonId' 필드에는 "${effectiveTaxonId}", 'scientificName' 필드에는 "${scientificName}"을 정확하게 포함해야 합니다.`;
+    const promptText = `생물종 [${koreanName}] (학명: ${scientificName}, 분류군: ${category}, 과: ${family}, TaxonID: ${effectiveTaxonId})의 실전 탐사 백과 데이터를 NIBR 기준에 맞춰 세밀하게 JSON으로 도출해주세요. 특히 'keyIdentification' 필드는 모호한 주관적 인상이나 단순 목격담을 배제하고, [${category}] 분류군의 학술적이고 고유한 '형태 형질(Morphological Traits)'을 전문 생물학 용어위주로 명확히 서술하세요. 'peakObservationText' 필드에는 이 생물이 가장 잘 보이는 시기를 '제철' 표현 없이 자연스러운 한 구절(예: "9월에 자주 목격돼요", "4~5월 개화기에 자주 보여요", "연중 내내 물가에서 목격돼요")로 작성하세요. 'taxonId' 필드에는 "${effectiveTaxonId}", 'scientificName' 필드에는 "${scientificName}"을 정확하게 포함해야 합니다.`;
 
     const response = await generateContentWithFallback(
       ai,
@@ -860,6 +868,7 @@ app.post("/api/ecology-details", async (req, res) => {
               photoGearTip: { type: Type.STRING, nullable: true },
               fieldEtiquette: { type: Type.STRING, nullable: true },
               seasonality: { type: Type.STRING },
+              peakObservationText: { type: Type.STRING },
               tags: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
@@ -886,6 +895,7 @@ app.post("/api/ecology-details", async (req, res) => {
               "dietAndBehavior",
               "habitat",
               "seasonality",
+              "peakObservationText",
               "tags",
             ],
           },
@@ -895,6 +905,15 @@ app.post("/api/ecology-details", async (req, res) => {
     );
     const parsed = JSON.parse(response.text || "{}");
     parsed.taxonId = parsed.taxonId || effectiveTaxonId;
+    if (typeof parsed.peakObservationText === "string") {
+      parsed.peakObservationText = parsed.peakObservationText
+        .replace(/이\s*제철이에요|이\s*제철입니다/g, "에 자주 목격돼요")
+        .replace(/제철/g, "자주 목격되는 시기")
+        .trim();
+    }
+    if (typeof parsed.seasonality === "string") {
+      parsed.seasonality = parsed.seasonality.replace(/제철/g, "주요 관찰 시기").trim();
+    }
     if (scientificName && (!parsed.scientificName || parsed.scientificName.trim() === "")) {
       parsed.scientificName = scientificName;
     }
@@ -925,6 +944,130 @@ app.post("/api/ecology-details", async (req, res) => {
       success: true,
       isFallback: true,
       data: fallback,
+    });
+  }
+});
+
+// Dynamic Organism-Aware Observation Timing Headline API (replaces fixed "제철" phrasing)
+app.post("/api/season-headline", async (req, res) => {
+  const {
+    koreanName = "",
+    scientificName = "",
+    category = "plants",
+    seasonality = "",
+    peakMonth = 1,
+    activeMonths = [],
+    currentMonth = new Date().getMonth() + 1,
+    currentActivityLevel = "moderate",
+    totalObservations = 0,
+  } = req.body || {};
+
+  const safeName = String(koreanName || scientificName || "").trim();
+  if (!safeName) {
+    return res.status(400).json({ success: false, error: "Species name is required" });
+  }
+
+  const normalizedActive = Array.isArray(activeMonths)
+    ? activeMonths.filter((m) => Number.isInteger(m) && m >= 1 && m <= 12).slice(0, 12)
+    : [];
+  const safePeak = Number(peakMonth) >= 1 && Number(peakMonth) <= 12 ? Number(peakMonth) : Number(currentMonth);
+  const safeCurrent = Number(currentMonth) >= 1 && Number(currentMonth) <= 12 ? Number(currentMonth) : new Date().getMonth() + 1;
+  const safeLevel = ["high", "moderate", "low"].includes(String(currentActivityLevel))
+    ? String(currentActivityLevel)
+    : "moderate";
+
+  const cacheKey = `v1_${safeName.toLowerCase()}_${String(scientificName || "").trim().toLowerCase()}_${category}_${safePeak}_${safeCurrent}_${safeLevel}_${normalizedActive.join(",")}`;
+  if (seasonHeadlineCache.has(cacheKey)) {
+    return res.json({
+      success: true,
+      data: { headline: seasonHeadlineCache.get(cacheKey)! },
+    });
+  }
+
+  try {
+    const ai = getGemini();
+    if (!ai) {
+      return res.status(503).json({
+        success: false,
+        error: "Gemini API key not configured",
+      });
+    }
+
+    const activityDesc =
+      safeLevel === "high"
+        ? `현재 ${safeCurrent}월은 관찰 빈도가 매우 높은 시기임`
+        : safeLevel === "moderate"
+        ? `현재 ${safeCurrent}월은 가끔 관찰되는 보통 시기임`
+        : `현재 ${safeCurrent}월은 관찰이 드문 시기임`;
+
+    const systemPrompt = `당신은 한국 자연생태 도감 에디터입니다.
+생물종과 분류군(${category})의 생태 특성(개화, 결실, 포자 발생, 번식, 이동, 동면, 상록 여부 등)과 월별 관찰 통계를 바탕으로, 사용자가 도감 '관찰 시기' 카드에서 읽을 자연스럽고 정확한 한 줄 안내 문구를 작성하세요.
+
+[필수 규칙]
+1. 식재료·농수산물에 쓰는 '제철', '제철이에요', '제철입니다' 같은 표현을 절대 사용하지 마세요.
+2. 분류군과 생물 특성에 어울리는 동사와 표현을 쓰세요:
+   - 식물: "4월 개화기에 가장 화사하게 피어나고, 지금(12월)은 잎이 진 휴면기예요" / "연중 푸른 침엽을 볼 수 있어 지금(12월)도 산길에서 쉽게 마주쳐요"
+   - 균류(버섯): "비가 잦은 8~9월에 자실체가 잘 돋아나며, 지금(12월)은 만나기 드문 시기예요"
+   - 조류: "사계절 머무는 텃새라 지금(12월)도 공원 수목에서 자주 만날 수 있어요" / "따뜻한 계절에 찾아오는 여름철새라 지금(12월)은 보기 어려워요"
+   - 곤충·거미: "기온이 높은 7~8월에 활발히 활동하고, 지금(12월)은 월동기라 보기 드물어요"
+   - 양서·파충류: "4~9월 물가에서 활발히 움직이고, 지금(12월)은 동면 시기라 만나기 어려워요"
+   - 어류·갑각류: "5~6월 산란기에 여울에서 활발하며, 지금(12월)은 깊은 물에 머무르는 편이에요"
+3. 전달된 '현재 월(${safeCurrent}월) 관찰 빈도'와 절대 모순되지 않게 작성하세요.
+4. 공백 포함 25~56자 내외의 한 문장(다정한 해요체)만 작성하세요. 학명·영문 괄호는 넣지 마세요.`;
+
+    const promptText = `생물: ${koreanName || scientificName} (${scientificName || "학명 미상"})
+분류군: ${category}
+알려진 생태 주기 참고: ${seasonality || "월별 히스토그램 기준"}
+최다 관찰 월: ${safePeak}월
+활발히 관찰되는 달: ${normalizedActive.length > 0 ? normalizedActive.map((m) => `${m}월`).join(", ") : `${safePeak}월 중심`}
+누적 참조 기록 수: ${Number(totalObservations) || 0}건
+현재 시점 상태: ${activityDesc}
+
+위 정보를 반영해 '제철' 없이 생물 특성에 꼭 맞는 한 줄 관찰 시기 문구를 JSON으로 작성해주세요.`;
+
+    const response = await generateContentWithFallback(
+      ai,
+      {
+        contents: promptText,
+        config: {
+          systemInstruction: systemPrompt,
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              headline: { type: Type.STRING },
+            },
+            required: ["headline"],
+          },
+        },
+      },
+      12000
+    );
+
+    const parsed = JSON.parse(response.text || "{}");
+    let headline = typeof parsed.headline === "string" ? parsed.headline.trim() : "";
+    headline = headline
+      .replace(/이\s*제철이에요|이\s*제철입니다/g, "에 자주 목격돼요")
+      .replace(/제철/g, "자주 목격되는 시기")
+      .trim();
+
+    if (!headline) {
+      return res.status(502).json({
+        success: false,
+        error: "Empty headline returned from model",
+      });
+    }
+
+    seasonHeadlineCache.set(cacheKey, headline);
+    res.json({
+      success: true,
+      data: { headline },
+    });
+  } catch (error: any) {
+    console.warn(`[Season Headline] Gemini generation unavailable for ${safeName}:`, error?.message || error);
+    res.status(503).json({
+      success: false,
+      error: "Failed to generate season headline",
     });
   }
 });
@@ -984,7 +1127,8 @@ app.post("/api/species-chat", async (req, res) => {
 1. 사실 근거 없는 문장 금지. 확인되지 않은 학술 등급(IUCN 등), 보호종 여부, 섭식/독성 정보를 지어내지 마세요.
 2. 전달된 종 정보 범위와 검증된 일반 자연사 지식만을 바탕으로 한국어로 친절하고 간결하게(3~5문장) 답하세요.
 3. 야생 생물 채집·접촉·먹이를 주는 행위는 권장하지 말고 안전거리 유지 관찰을 안내하세요.
-4. 확실하지 않은 세부 사실은 "도감 출처와 현장 관찰을 함께 확인해 주세요"라고 분명히 밝히세요.`;
+4. 확실하지 않은 세부 사실은 "도감 출처와 현장 관찰을 함께 확인해 주세요"라고 분명히 밝히세요.
+5. 시기나 계절을 설명할 때는 '제철' 표현을 쓰지 말고, "9월에 자주 목격돼요", "봄철 개화기에 자주 보여요" 같은 생태 관찰 표현을 사용하세요.`;
 
     const speciesContext = [
       `종명: ${allowedSpecies.koreanName || "미상"}`,
@@ -1075,6 +1219,7 @@ function getFallbackEcologyDetail(
         photoGearTip: "중망원 매크로 렌즈, 로우앵글 삼각대, 탐사용 장갑",
         fieldEtiquette: "💀 만지기만 해도 피부 괴사를 유발하는 트리코테센 독성 물질을 함유하므로 절대 만지거나 채취하지 말고 국립산림과학원에 신고 권장.",
         seasonality: "여름~가을 (7월~10월 고온 다습기)",
+        peakObservationText: "고온다습한 7~10월 활엽수 고목 주변에서 잘 돋아나요",
         tags: ["맹독버섯", "접촉금지", "트리코테센", "사슴뿔모양", "식용절대불가"],
       };
     }
@@ -1102,6 +1247,7 @@ function getFallbackEcologyDetail(
         photoGearTip: "1:1 매크로 렌즈, 소프트 디퓨저 조명, 미니 삼각대",
         fieldEtiquette: "야생 버섯의 식독 여부는 겉모양만으로 판별하기 어려우므로 임의 채취를 금하고 생태 관찰 위주로 기록합니다.",
         seasonality: "여름~가을 (6월~10월)",
+        peakObservationText: "장마철 이후 6~10월 숲 바닥에서 자실체가 잘 돋아나요",
         tags: ["외생균근", "산림생태", "순백색", "턱받이대주머니", "분해자"],
       };
     }
@@ -1129,6 +1275,7 @@ function getFallbackEcologyDetail(
         photoGearTip: "단초점 표준 렌즈(50mm f/1.8), 편광 필터, 소형 반사판",
         fieldEtiquette: "산림 소유자의 허가 없는 무단 채취는 산림보호법상 금지되며, 균환(Fairy ring) 보전을 위해 균사체 자리를 밟지 않습니다.",
         seasonality: "가을 (9월~10월 백로~추석 무렵)",
+        peakObservationText: "선선해지는 9~10월 소나무 숲 솔잎 사이에서 주로 돋아나요",
         tags: ["대표균류", "송이향", "소나무공생", "산림보호취약종", "외생균근"],
       };
     }
@@ -1156,6 +1303,7 @@ function getFallbackEcologyDetail(
         photoGearTip: "매크로 렌즈, 원형 편광(CPL) 필터, 지상 삼각대",
         fieldEtiquette: "생태계 내 목본 분해자로서의 자실체를 관찰하며 서식지 그루터기를 훼손하지 않습니다.",
         seasonality: "여름~가을 (7월~10월 생육, 겨울에도 자실체 잔존)",
+        peakObservationText: "7~10월에 활발히 자라며 단단한 자실체는 겨울에도 남아요",
         tags: ["목재부후균", "불로초", "옻칠광택", "참나무그루터기", "분해자"],
       };
     }
@@ -1183,6 +1331,7 @@ function getFallbackEcologyDetail(
         photoGearTip: "로우앵글 미니 삼각대, 휴대용 링라이트, 1:1 매크로 렌즈",
         fieldEtiquette: "고목을 훼손하지 않고 균사체를 보존하며, 자연 상태에서 관찰을 즐깁니다.",
         seasonality: "늦여름~가을~초겨울 (9월~12월)",
+        peakObservationText: "선선한 9~12월 활엽수 고목에 무리 지어 돋아나요",
         tags: ["목재부생균", "분해자", "조개모양갓", "참나무고목", "균류생태"],
         sources: {
           taxonomy: "국립생물자원관(NIBR) 국가생물종목록 • Index Fungorum",
@@ -1218,6 +1367,7 @@ function getFallbackEcologyDetail(
         photoGearTip: "로우앵글 미니 삼각대, 휴대용 링라이트, 1:1 매크로 렌즈",
         fieldEtiquette: "야생 버섯은 임의 섭취하지 마시고, 포자 주머니를 훼손하지 않으며 자연 상태로 관찰합니다.",
         seasonality: "늦여름~가을 (8월~10월 강우 직후)",
+        peakObservationText: "8~10월 비 온 뒤 침엽수·자작나무 숲에서 눈에 띄어요",
         tags: ["균근균", "붉은갓", "자실체", "포자산포", "산림생태"],
         sources: {
           taxonomy: "국립생물자원관(NIBR) 국가생물종목록 • Mycobank",
@@ -1254,6 +1404,7 @@ function getFallbackEcologyDetail(
       photoGearTip: "100mm 매크로 렌즈, 접사 디퓨저, 반사판",
       fieldEtiquette: "날개를 손으로 만지면 인분(비늘가루)이 벗겨져 비행 능력을 잃으므로 접촉을 삼가세요.",
       seasonality: "봄~가을 (4월~10월 활발)",
+      peakObservationText: "따뜻한 4~10월 햇볕 드는 꽃밭에서 활발히 날아다녀요",
       tags: ["주행성", "흡밀곤충", "완전변태", "호랑무늬", "꽃가루매개"],
       sources: {
         taxonomy: "국립생물자원관(NIBR) 국가생물종목록 • GBIF",
@@ -1289,6 +1440,7 @@ function getFallbackEcologyDetail(
       photoGearTip: "400mm 이상 초망원 렌즈, 모노포드, 8배율 쌍안경",
       fieldEtiquette: "조류와 최소 10m 이상 안전 거리를 유지하고 번식기 둥지 촬영은 절대 금지합니다.",
       seasonality: "사계절 (연중 관찰 가능)",
+      peakObservationText: "사계절 머무는 텃새로 도심 공원에서 연중 자주 마주쳐요",
       tags: ["도심텃새", "밤색뺨", "씨앗산포자", "아침명음"],
       sources: {
         taxonomy: "국립생물자원관(NIBR) 국가생물종목록 • IOC World Bird List",
@@ -1324,6 +1476,7 @@ function getFallbackEcologyDetail(
       photoGearTip: "300~500mm 초망원 렌즈, 고속 셔터스피드(1/1000s), 위장복/모노포드",
       fieldEtiquette: "야생 동물에게 가공식품을 주지 않으며, 겨울잠을 자는 11월~3월 서식지 소란을 피합니다.",
       seasonality: "봄~가을 (3월~10월 활동, 11월~2월 동면)",
+      peakObservationText: "3~10월 숲길에서 활발히 움직이고 겨울에는 동면해요",
       tags: ["주행성", "볼주머니", "도토리저장", "5줄무늬", "종자산포자"],
       sources: {
         taxonomy: "국립생물자원관(NIBR) 한반도 포유류 목록 • GBIF",
@@ -1393,6 +1546,7 @@ function getFallbackEcologyDetail(
       photoGearTip: "중망원 매크로 렌즈, 편광(CPL) 필터, 등산 스틱(지면 진동 감지용)",
       fieldEtiquette: "⚠️ 후아류 독사로 맨손으로 잡지 말고 3m 이상 안전거리를 유지합니다.",
       seasonality: "4월~10월 활동 (11월~3월 동면)",
+      peakObservationText: "4~10월 수변 풀숲에서 활동하며 겨울에는 동면해요",
       tags: ["변온생물", "후아류독사", "두꺼비독격리", "수변매복", "일광욕"],
       sources: {
         taxonomy: "국립생물자원관(NIBR) 국가생물종목록 • The Reptile Database",
@@ -1462,6 +1616,7 @@ function getFallbackEcologyDetail(
       photoGearTip: "1:1 매크로 렌즈, 소프트 디퓨저 플래시, 소형 레인커버",
       fieldEtiquette: "사람 체온은 변온 양서류에게 화상을 입힐 수 있으므로 맨손 접촉을 피합니다.",
       seasonality: "4월~10월 활동 (5~6월 산란 번식기)",
+      peakObservationText: "5~6월 산란기와 비 오는 날 풀잎 위에서 자주 들려요",
       tags: ["체색변화", "발가락흡반", "피부호흡", "비노래", "환경지표종"],
       sources: {
         taxonomy: "국립생물자원관(NIBR) 국가생물종목록 • Amphibian Species of the World",
@@ -1497,6 +1652,7 @@ function getFallbackEcologyDetail(
         photoGearTip: "CPL 편광 필터, 고속 셔터스피드 카메라, 방수 하우징 액션캠",
         fieldEtiquette: "산란기(5~6월) 자갈 밑 산란터를 보호하기 위해 여울 바닥을 발로 밟지 않습니다.",
         seasonality: "사계절 관찰 가능 (5월~6월 산란 번식기)",
+        peakObservationText: "연중 관찰되며 5~6월 맑은 여울 산란기에 가장 활발해요",
         tags: ["한국고유종", "청정여울", "오색줄무늬", "여울각시", "수서곤충식"],
         sources: {
           taxonomy: "국립생물자원관(NIBR) 국가생물종목록 • GBIF",
@@ -1874,6 +2030,7 @@ function getFallbackEcologyDetail(
       photoGearTip: "100mm 매크로 렌즈, 외장 디퓨저 플래시, 로우앵글 삼각대",
       fieldEtiquette: "거미줄을 고의로 훼손하지 않으며, 안면 거미줄 걸림에 주의하여 나뭇가지 스틱을 활용합니다.",
       seasonality: "여름~가을 (8월~11월 성체 활발)",
+      peakObservationText: "8~11월 성체가 거미줄을 치고 활발히 활동해요",
       tags: ["정형망조망", "황금거미줄", "암수크기차이", "절지포식자", "가을극성"],
       sources: {
         taxonomy: "국립생물자원관(NIBR) 국가생물종목록 • World Spider Catalog (WSC)",
@@ -1982,6 +2139,7 @@ function getFallbackEcologyDetail(
       photoGearTip: "85mm~135mm 망원 접사 단렌즈, CPL 편광 필터(꽃잎 표면 반사광 억제), 렌즈 후드",
       fieldEtiquette: "꽃가지나 수피를 꺾거나 훼손하지 않으며, 나무 주변의 뿌리 돋움 흙이 짓밟히지 않도록 보호 펜스 밖에서 관찰합니다.",
       seasonality: "봄 (3월 말~4월 개화, 5~6월 버찌 결실)",
+      peakObservationText: "3월 말~4월 초 잎보다 먼저 꽃이 만개하는 시기가 절정이에요",
       tags: ["낙엽교목", "산형화서", "꽃자루털밀생", "선개화", "봄밀원수목"],
       sources: {
         taxonomy: "국립수목원(KNA) 국가생물종지식정보시스템 • POWO Plants of the World Online",
@@ -2016,6 +2174,7 @@ function getFallbackEcologyDetail(
       photoGearTip: "광각 렌즈, CPL 편광 필터, 삼각대",
       fieldEtiquette: "송진 채취 흔적이나 수피를 훼손하지 않으며, 산불 예방 수칙을 엄격히 준수합니다.",
       seasonality: "사계절 상록 (5월 송홧가루 비산)",
+      peakObservationText: "사계절 내내 푸른 침엽을 지녀 연중 언제든 만날 수 있어요",
       tags: ["상록침엽교목", "적송", "2엽속생", "균근공생", "풍매화"],
       sources: {
         taxonomy: "국립수목원(KNA) 국가표준식물목록",
@@ -2051,6 +2210,7 @@ function getFallbackEcologyDetail(
       photoGearTip: "접사 렌즈, 바람 가림용 소형 반사판, 로우앵글 뷰파인더",
       fieldEtiquette: "야생초 군락을 밟지 않도록 주의하며, 종자가 흩어지는 생태 주기를 훼손하지 않습니다.",
       seasonality: "봄~가을 (3월~11월 개화)",
+      peakObservationText: "따뜻한 3~11월 길가와 풀밭에서 노란 꽃을 자주 피워요",
       tags: ["다년생초본", "총포뒤젖힘", "두상화", "풍수산포", "도시초지"],
       sources: {
         taxonomy: "국립생물자원관(NIBR) 국가생물종목록 • Plants of the World Online (POWO)",

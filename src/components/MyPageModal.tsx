@@ -1363,7 +1363,7 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
               <button
                 type="button"
                 onClick={() => setLegalDocType(null)}
-                className="w-9 h-9 rounded-full bg-[#f4f5f4] flex items-center justify-center text-[#202320] cursor-pointer"
+                className="w-10 h-10 rounded-full bg-[#f4f5f4] hover:bg-[#e6e9e5] flex items-center justify-center text-[#202320] cursor-pointer"
                 aria-label="닫기"
               >
                 <X className="w-4 h-4" />

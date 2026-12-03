@@ -98,7 +98,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   return (
     <div
       id="login-auth-modal"
-      className="fixed inset-0 z-60 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 select-none"
+      className="fixed inset-0 z-[110] bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 select-none"
       onClick={resetAndClose}
     >
       <motion.div

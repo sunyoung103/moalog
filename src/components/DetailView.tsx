@@ -99,6 +99,7 @@ export type CardVisualTheme = 'photo' | 'sticker_classic' | 'stamp_vintage' | 'c
 
 // Client-side cache for ecology details across persona and species
 const clientEcologyDetailsCache = new Map<string, any>();
+const clientSeasonHeadlineCache = new Map<string, string>();
 
 interface INatTaxon {
   id: number;
@@ -327,6 +328,8 @@ export const DetailView: React.FC<DetailViewProps> = ({
   // Live Deep Ecology & Observation Tips API State
   const [liveEcologyDetail, setLiveEcologyDetail] = useState<SpeciesEcologyDetail | null>(null);
   const [isLoadingEcologyDetail, setIsLoadingEcologyDetail] = useState(false);
+  const [liveSeasonHeadline, setLiveSeasonHeadline] = useState<string | null>(null);
+  const [isHistogramSettled, setIsHistogramSettled] = useState(false);
 
   // Real Photo Art & Subject Match Analysis API state
   const [livePhotoArtScore, setLivePhotoArtScore] = useState<any>(null);
@@ -475,10 +478,17 @@ export const DetailView: React.FC<DetailViewProps> = ({
 
   React.useEffect(() => {
     const query = specimen.scientificName || specimen.koreanName;
-    if (!query) return;
+    if (!query) {
+      setIsHistogramSettled(true);
+      return;
+    }
 
     let isMounted = true;
     setIsLoadingInat(true);
+    setInatData(null);
+    setInatHistogram(null);
+    setIsHistogramSettled(false);
+    setLiveSeasonHeadline(null);
     const lang = userStats?.language || 'ko';
     
     // Fetch iNaturalist with user selected language locale
@@ -498,9 +508,17 @@ export const DetailView: React.FC<DetailViewProps> = ({
             ? { ...chosen, default_photo: undefined }
             : chosen;
           setInatData(sanitizedTaxon);
+          if (!sanitizedTaxon?.id) {
+            setIsHistogramSettled(true);
+          }
+        } else {
+          setIsHistogramSettled(true);
         }
       })
-      .catch((err) => console.error('Failed to fetch iNaturalist data:', err))
+      .catch((err) => {
+        console.error('Failed to fetch iNaturalist data:', err);
+        if (isMounted) setIsHistogramSettled(true);
+      })
       .finally(() => {
         if (isMounted) setIsLoadingInat(false);
       });
@@ -615,6 +633,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
   React.useEffect(() => {
     if (!inatData?.id) return;
     let isMounted = true;
+    setIsHistogramSettled(false);
 
     // 1. Monthly observation histogram
     fetch(`https://api.inaturalist.org/v1/observations/histogram?taxon_id=${inatData.id}&date_field=observed`)
@@ -625,7 +644,10 @@ export const DetailView: React.FC<DetailViewProps> = ({
           setInatHistogram(data.results.month_of_year);
         }
       })
-      .catch((err) => console.error('Failed to fetch iNaturalist histogram:', err));
+      .catch((err) => console.error('Failed to fetch iNaturalist histogram:', err))
+      .finally(() => {
+        if (isMounted) setIsHistogramSettled(true);
+      });
 
     // 2. Ancestors taxonomy chain
     const lang = userStats?.language || 'ko';
@@ -1458,6 +1480,111 @@ export const DetailView: React.FC<DetailViewProps> = ({
     { label: speciesSizeText.split(' ')[1] || speciesSizeText, section: 'size' },
   ];
 
+  const observationSeasonStats = useMemo(() => {
+    const currentMonthNum = new Date().getMonth() + 1;
+    const rawHistCounts = Array.from({ length: 12 }, (_, idx) =>
+      inatHistogram && inatHistogram[idx + 1] !== undefined
+        ? inatHistogram[idx + 1]
+        : 0
+    );
+    const totalHistObs = rawHistCounts.reduce((acc, v) => acc + v, 0);
+    const fallbackCurve = isPlant
+      ? [4, 6, 12, 24, 30, 32, 34, 68, 100, 26, 20, 14]
+      : isInsect
+      ? [2, 3, 8, 22, 48, 76, 94, 100, 82, 38, 10, 3]
+      : [42, 48, 64, 78, 88, 72, 66, 70, 82, 92, 68, 46];
+    const monthCounts = totalHistObs > 0 ? rawHistCounts : fallbackCurve;
+    const maxMonthCount = Math.max(...monthCounts, 1);
+
+    let peakMonthIdx = 0;
+    monthCounts.forEach((c, idx) => {
+      if (c > monthCounts[peakMonthIdx]) peakMonthIdx = idx;
+    });
+    const peakMonthNum = peakMonthIdx + 1;
+    const activeMonths = monthCounts
+      .map((c, idx) => (c / maxMonthCount >= 0.65 ? idx + 1 : 0))
+      .filter((m) => m > 0);
+    const curMonthRatio = monthCounts[currentMonthNum - 1] / maxMonthCount;
+    const currentActivityLevel: 'high' | 'moderate' | 'low' =
+      curMonthRatio >= 0.65 ? 'high' : curMonthRatio >= 0.2 ? 'moderate' : 'low';
+
+    return {
+      currentMonthNum,
+      monthCounts,
+      maxMonthCount,
+      peakMonthNum,
+      activeMonths,
+      totalHistObs,
+      currentActivityLevel,
+    };
+  }, [inatHistogram, isPlant, isInsect]);
+
+  React.useEffect(() => {
+    if (!isHistogramSettled || isLoadingEcologyDetail) return;
+    const speciesKeyName = (specimen.koreanName || specimen.scientificName || '').trim().toLowerCase();
+    if (!speciesKeyName) return;
+
+    const {
+      currentMonthNum,
+      peakMonthNum,
+      activeMonths,
+      totalHistObs,
+      currentActivityLevel,
+    } = observationSeasonStats;
+
+    const cacheKey = `${speciesKeyName}_${(specimen.scientificName || '').trim().toLowerCase()}_${specimen.category}_${peakMonthNum}_${currentMonthNum}_${currentActivityLevel}_${activeMonths.join(',')}`;
+    if (clientSeasonHeadlineCache.has(cacheKey)) {
+      setLiveSeasonHeadline(clientSeasonHeadlineCache.get(cacheKey)!);
+      return;
+    }
+
+    let isMounted = true;
+    fetch('/api/season-headline', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        koreanName: specimen.koreanName,
+        scientificName: specimen.scientificName || '',
+        category: specimen.category,
+        seasonality: ecoDetail?.seasonality || '',
+        peakMonth: peakMonthNum,
+        activeMonths,
+        currentMonth: currentMonthNum,
+        currentActivityLevel,
+        totalObservations: totalHistObs,
+      }),
+    })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return res.json();
+      })
+      .then((resData) => {
+        if (!isMounted) return;
+        const raw = typeof resData?.data?.headline === 'string' ? resData.data.headline : '';
+        const cleaned = raw
+          .replace(/이\s*제철이에요|이\s*제철입니다/g, '에 자주 목격돼요')
+          .replace(/제철/g, '자주 목격되는 시기')
+          .trim();
+        if (cleaned) {
+          clientSeasonHeadlineCache.set(cacheKey, cleaned);
+          setLiveSeasonHeadline(cleaned);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      isMounted = false;
+    };
+  }, [
+    isHistogramSettled,
+    isLoadingEcologyDetail,
+    specimen.koreanName,
+    specimen.scientificName,
+    specimen.category,
+    ecoDetail?.seasonality,
+    observationSeasonStats,
+  ]);
+
   // Helper to scroll to section smoothly
   const scrollToSection = (section: string) => {
     let targetRef: React.RefObject<HTMLDivElement> | null = null;
@@ -1809,7 +1936,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
               >
                 <span>{isLivePlaying ? `LIVE ${liveSecondsLeft}s` : 'Live'}</span>
                 {isLivePlaying ? (
-                  <span className="w-2 h-2 rounded-full bg-[#b5e635] animate-pulse" />
+                  <span className="w-2 h-2 rounded-full bg-[#b5e635]" />
                 ) : userStats?.isProUser ? (
                   <span className="w-4 h-4 rounded-full bg-[#84cc16] text-white flex items-center justify-center">
                     <Play className="w-2.5 h-2.5 fill-white ml-0.5" />
@@ -1907,18 +2034,16 @@ export const DetailView: React.FC<DetailViewProps> = ({
               2. Shared Identity Header (Badges, Name, S-Score, Subtitle)
               ======================================================== */}
           <div className="pt-4">
-            {/* Number / Category / NEW Badge Strip */}
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="px-2 py-0.5 rounded-[6px] bg-white border border-[#e6e9e5] text-[11px] font-bold text-[#202320] tabular-nums">
-                No.{formattedNumber}
-              </span>
-              <span className="px-2 py-0.5 rounded-[6px] bg-[#f4fbdd] border border-[#84cc16] text-[11px] font-bold text-[#5fa800]">
-                {friendlyCatLabel}
-              </span>
+            {/* Clean Unboxed Identity Kicker */}
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold tracking-tight">
+              <span className="text-[#8c948a] tabular-nums">No.{formattedNumber}</span>
+              <span aria-hidden="true" className="text-[#d2d7d1]">·</span>
+              <span className="text-[#5fa800] font-bold">{friendlyCatLabel}</span>
               {wasUnseenOnOpen && (
-                <span className="px-2 py-0.5 rounded-[6px] bg-[#1a1c1a] text-white text-[11px] font-bold tracking-wide">
-                  NEW
-                </span>
+                <>
+                  <span aria-hidden="true" className="text-[#d2d7d1]">·</span>
+                  <span className="text-[#202320] font-extrabold tracking-wide">NEW</span>
+                </>
               )}
             </div>
 
@@ -2125,9 +2250,6 @@ export const DetailView: React.FC<DetailViewProps> = ({
                           <h3 className="text-[15px] font-bold text-[#202320] whitespace-nowrap">
                             포착 점수
                           </h3>
-                          <span className="px-1.5 py-0.5 rounded-md bg-[#f4f5f4] text-[10px] font-semibold text-[#6d746b] whitespace-nowrap shrink-0">
-                            AI 점수
-                          </span>
                           <button
                             type="button"
                             onClick={() =>
@@ -2227,11 +2349,10 @@ export const DetailView: React.FC<DetailViewProps> = ({
                             setEditInitialTab('species');
                             setIsEditModalOpen(true);
                           }}
-                          className="bg-[#f4f5f4] hover:bg-[#e9ece8] rounded-full px-2.5 py-1 text-[11px] font-semibold text-[#6d746b] flex items-center gap-1.5 transition-colors cursor-pointer"
-                          title="관찰 노트 수정"
+                          className="min-h-[34px] px-3 py-1 rounded-full bg-[#f4f5f4] hover:bg-[#e9ece8] text-[12px] font-semibold text-[#202320] transition-colors cursor-pointer"
+                          title="관찰 정보 및 메모 수정"
                         >
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#b5e635]" />
-                          <span>작성 완료</span>
+                          {userCustomMemo ? '수정' : '정보 수정'}
                         </button>
                       </div>
 
@@ -2890,34 +3011,26 @@ export const DetailView: React.FC<DetailViewProps> = ({
                   const caretPercent = `${activeSlotIndex * 25 + 12.5}%`;
 
                   // Seasonality 12-month bar chart data
-                  const currentMonthNum = new Date().getMonth() + 1;
-                  const rawHistCounts = Array.from({ length: 12 }, (_, idx) =>
-                    inatHistogram && inatHistogram[idx + 1] !== undefined
-                      ? inatHistogram[idx + 1]
-                      : 0
-                  );
-                  const totalHistObs = rawHistCounts.reduce((acc, v) => acc + v, 0);
-                  const fallbackCurve = isPlant
-                    ? [4, 6, 12, 24, 30, 32, 34, 68, 100, 26, 20, 14]
-                    : isInsect
-                    ? [2, 3, 8, 22, 48, 76, 94, 100, 82, 38, 10, 3]
-                    : [42, 48, 64, 78, 88, 72, 66, 70, 82, 92, 68, 46];
-                  const monthCounts = totalHistObs > 0 ? rawHistCounts : fallbackCurve;
-                  const maxMonthCount = Math.max(...monthCounts, 1);
-
-                  let peakMonthIdx = 0;
-                  monthCounts.forEach((c, idx) => {
-                    if (c > monthCounts[peakMonthIdx]) peakMonthIdx = idx;
-                  });
-                  const peakMonthNum = peakMonthIdx + 1;
-                  const curMonthRatio = monthCounts[currentMonthNum - 1] / maxMonthCount;
+                  const {
+                    currentMonthNum,
+                    monthCounts,
+                    maxMonthCount,
+                    peakMonthNum,
+                    totalHistObs,
+                    currentActivityLevel,
+                  } = observationSeasonStats;
                   const curMonthStatusText =
-                    curMonthRatio >= 0.65
+                    currentActivityLevel === 'high'
                       ? `지금(${currentMonthNum}월)이 가장 많이 보이는 시기예요`
-                      : curMonthRatio >= 0.2
+                      : currentActivityLevel === 'moderate'
                       ? `지금(${currentMonthNum}월)도 가끔 만날 수 있어요`
                       : `지금(${currentMonthNum}월)은 만나기 드문 시기예요`;
-                  const seasonHeadline = `${peakMonthNum}월이 제철이에요 · ${curMonthStatusText}`;
+                  const rawLlmPeak = (liveEcologyDetail?.peakObservationText || '')
+                    .replace(/이\s*제철이에요|이\s*제철입니다/g, '에 자주 목격돼요')
+                    .replace(/제철/g, '자주 목격되는 시기')
+                    .trim();
+                  const peakSummaryPhrase = rawLlmPeak || `${peakMonthNum}월에 자주 목격돼요`;
+                  const seasonHeadline = liveSeasonHeadline || `${peakSummaryPhrase} · ${curMonthStatusText}`;
 
                   // Fallback pills so all 6 accordion cards look consistent with C-05
                   const appearancePills =
@@ -3140,10 +3253,10 @@ export const DetailView: React.FC<DetailViewProps> = ({
                         </div>
                       )}
 
-                      {/* 2. 출현 시즌 Card */}
+                      {/* 2. 관찰 시기 Card */}
                       <div className="bg-white rounded-[20px] border border-[#e6e9e5] p-4">
                         <h3 className="text-[15px] font-bold text-[#202320]">
-                          출현 시즌
+                          관찰 시기
                         </h3>
                         <p className="text-[13px] text-[#6d746b] mt-1.5 break-keep">
                           {seasonHeadline}
@@ -3165,7 +3278,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
                                 <button
                                   key={idx}
                                   type="button"
-                                  aria-label={`${idx + 1}월 출현 빈도`}
+                                  aria-label={`${idx + 1}월 관찰 빈도`}
                                   onClick={() =>
                                     setChartTooltip((prev) =>
                                       prev?.idx === idx ? null : { idx, count }
@@ -3227,7 +3340,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
                         <div className="flex items-center gap-4 mt-3 text-[11px] text-[#6d746b]">
                           <span className="flex items-center gap-1.5">
                             <span className="w-2 h-2 rounded-full bg-[#b5e635]" />
-                            <span>제철</span>
+                            <span>자주 목격</span>
                           </span>
                           <span className="flex items-center gap-1.5">
                             <span className="w-2 h-2 rounded-full bg-[#dff495]" />
@@ -3344,17 +3457,12 @@ export const DetailView: React.FC<DetailViewProps> = ({
                                 )}
                               </button>
 
-                              {/* Pill Chips Row (Always visible like C-05) */}
-                              <div className="px-4 pb-3.5 flex flex-wrap gap-1.5">
-                                {item.pills.map((pill, pIdx) => (
-                                  <span
-                                    key={pIdx}
-                                    className="bg-[#f4f5f4] text-[#202320] rounded-[8px] px-2.5 py-1.5 text-[12px] font-medium leading-none"
-                                  >
-                                    {pill}
-                                  </span>
-                                ))}
-                              </div>
+                              {/* Clean Unboxed Summary Line */}
+                              {item.pills.length > 0 && (
+                                <p className="px-4 pb-3.5 text-[12px] text-[#6d746b] leading-snug truncate">
+                                  {item.pills.join(' · ')}
+                                </p>
+                              )}
 
                               {/* Expanded Full Description */}
                               {isOpen && (
@@ -3827,7 +3935,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsShareBottomSheetOpen(false)}
-                    className="w-8 h-8 rounded-full bg-[#f4f5f4] hover:bg-[#e6e9e5] flex items-center justify-center text-[#626961] transition-colors cursor-pointer"
+                    className="w-10 h-10 rounded-full bg-[#f4f5f4] hover:bg-[#e6e9e5] flex items-center justify-center text-[#626961] transition-colors cursor-pointer"
                     aria-label="닫기"
                   >
                     <X className="w-4 h-4" />
@@ -4118,7 +4226,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
           if (inatData?.id) {
             items.push({
               label: 'iNaturalist Taxa & 관찰 통계',
-              detail: `Taxon #${inatData.id}${inatHistogram ? ' · 월별 출현 시즌 히스토그램 연동' : ''}`,
+              detail: `Taxon #${inatData.id}${inatHistogram ? ' · 월별 관찰 빈도 히스토그램 연동' : ''}`,
               href: `https://www.inaturalist.org/taxa/${inatData.id}`,
             });
           }

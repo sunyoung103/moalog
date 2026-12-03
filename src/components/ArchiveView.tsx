@@ -131,6 +131,8 @@ interface ArchiveViewProps {
   userAccount?: UserAccount;
   onOpenLoginModal?: () => void;
   onDetailCategoryChange?: (isOpen: boolean) => void;
+  onSubTabChange?: (tab: 'collection' | 'report') => void;
+  openReportSearchNonce?: number;
 }
 
 export function ArchiveView({
@@ -153,6 +155,8 @@ export function ArchiveView({
   userAccount,
   onOpenLoginModal,
   onDetailCategoryChange,
+  onSubTabChange,
+  openReportSearchNonce = 0,
 }: ArchiveViewProps) {
   const [activeSubTab, setActiveSubTab] = useState<'collection' | 'report'>('collection');
   const [selectedCategory, setSelectedCategory] = useState<SpecimenCategory>(() => {
@@ -207,6 +211,13 @@ export function ArchiveView({
       setDetailCategory(null);
     }
   }, [activeSubTab, detailCategory]);
+
+  useEffect(() => {
+    onSubTabChange?.(activeSubTab);
+    return () => {
+      onSubTabChange?.('collection');
+    };
+  }, [activeSubTab, onSubTabChange]);
 
   const longPressTimeout = useRef<any>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -868,10 +879,12 @@ export function ArchiveView({
                       <button
                         type="button"
                         onClick={onOpenInviteEvent}
-                        className="flex-1 min-w-0 min-h-[38px] px-3 py-2 bg-[#f4fbdd] hover:bg-[#eaf6c3] border border-[#c4eb43] text-[#202320] font-bold text-[12px] rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
+                        className="flex-1 min-w-0 min-h-[38px] px-3 py-2 bg-[#f4fbdd] hover:bg-[#eaf6c3] border border-[#c4eb43] text-[#202320] font-bold text-[12px] rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap tabular-nums"
                       >
                         <Gift className="w-3.5 h-3.5 text-[#6d8911] shrink-0" />
-                        <span>친구 초대 +1칸</span>
+                        <span>
+                          친구 초대 +1칸 ({slotSummary.completedInvitesCount}/{slotSummary.maxInvites})
+                        </span>
                       </button>
                     )}
                     {onOpenSubscriptionModal && (
@@ -886,24 +899,6 @@ export function ArchiveView({
                     )}
                   </div>
                 )}
-
-                {!isUnder14 &&
-                  slotSummary.canEarnMoreInvites &&
-                  onOpenInviteEvent &&
-                  slotSummary.usedSlots >= Math.max(8, slotSummary.totalFreeSlots - 2) && (
-                    <button
-                      type="button"
-                      onClick={onOpenInviteEvent}
-                      className="w-full pt-2.5 border-t border-[#f4f5f4] flex items-center justify-between gap-2 text-left cursor-pointer group"
-                    >
-                      <span className="text-[12px] font-semibold text-[#202320] break-keep min-w-0 flex-1">
-                        친구 초대 이벤트 · 첫 기록 시 나도 친구도 +1칸
-                      </span>
-                      <span className="text-[12px] font-bold text-[#6d8911] shrink-0 whitespace-nowrap group-hover:underline tabular-nums">
-                        {slotSummary.completedInvitesCount}/{slotSummary.maxInvites}명 · 받기
-                      </span>
-                    </button>
-                  )}
               </div>
             ) : null}
 
@@ -953,7 +948,7 @@ export function ArchiveView({
             ) : null}
 
             {/* C-01 Top Controls Row: Sort Dropdown Left + 카드|스티커 Toggle Right */}
-            {isMultiSelectMode ? (
+            {(userCollectedList.length > 0 || isMultiSelectMode) && (isMultiSelectMode ? (
               <div className="flex items-center justify-between gap-2 px-3 py-2.5 bg-black text-white rounded-2xl">
                 <div className="flex items-center gap-2 min-w-0">
                   <button
@@ -1085,10 +1080,10 @@ export function ArchiveView({
                   </button>
                 </div>
               </div>
-            )}
+            ))}
 
             {/* C-01 Category Filter Pills */}
-            {showCategoryTabs && (
+            {userCollectedList.length > 0 && showCategoryTabs && (
               <div
                 ref={tabsRef}
                 onWheel={(e) => {
@@ -1134,7 +1129,7 @@ export function ArchiveView({
               <div className="mb-3 bg-amber-50 rounded-2xl p-3">
                 <div className="flex items-center justify-between mb-2">
                   <div className="flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-amber-600 animate-pulse" />
+                    <Clock className="w-3.5 h-3.5 text-amber-600" />
                     <span className="text-xs font-bold text-amber-950">
                       분류 확정 대기 {pendingSpecimens.length}건
                     </span>
@@ -1187,7 +1182,7 @@ export function ArchiveView({
                   setDetailCategory(cat);
                 }}
               />
-            ) : (
+            ) : (userCollectedList.length > 0 || Boolean(filterTaxonomy) || Boolean(searchQuery.trim())) ? (
               <div className="rounded-[20px] p-6 mt-4 text-center border border-[#e6e9e5] bg-white">
                 <div className="w-12 h-12 rounded-2xl bg-[#f4f5f4] flex items-center justify-center mx-auto mb-3 text-[#626961]">
                   <Search className="w-5 h-5" />
@@ -1256,7 +1251,7 @@ export function ArchiveView({
                   </button>
                 </div>
               </div>
-            )}
+            ) : null}
           </div>
         ) : (
           /* ================= [TAB 2] REPORT VIEW ================= */
@@ -1265,6 +1260,7 @@ export function ArchiveView({
             userStats={userStats}
             userAccount={userAccount}
             searchQuery={searchQuery}
+            openSearchNonce={openReportSearchNonce}
             onClearSearch={() => onSearchChange?.('')}
             onSwitchToCollection={() => setActiveSubTab('collection')}
             onUpdatePersona={onUpdatePersona || (() => {})}

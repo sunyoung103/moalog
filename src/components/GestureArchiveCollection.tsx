@@ -927,7 +927,7 @@ export const GestureArchiveCollection: React.FC<GestureArchiveCollectionProps> =
           >
             <div className="flex items-center justify-between pb-3 border-b border-stone-800 text-xs">
               <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                <span className="w-2 h-2 rounded-full bg-emerald-400" />
                 <span className="font-bold text-white">표본 나란히 비교</span>
               </div>
               <button

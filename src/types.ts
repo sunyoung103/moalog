@@ -62,6 +62,7 @@ export interface SpeciesEcologyDetail {
   categoryFocus?: string; // 카테고리별 핵심 초점 (식독판별/주야활동/개화결실 등)
   lynxBirdLifeNote: string; // BirdLife / Lynx Edicions / Flora of Korea 학술 인용
   seasonality: string; // 사계절 관찰 시기
+  peakObservationText?: string; // 생물 특성에 맞는 주요 목격 시기 문구 (예: "9월에 자주 목격돼요")
   tags: string[];
   sources?: {
     taxonomy?: string;
