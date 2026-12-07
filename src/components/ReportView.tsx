@@ -1678,20 +1678,13 @@ export const ReportView: React.FC<ReportViewProps> = ({
                         </div>
                       </div>
                     ) : (
-                      <div className="py-6 text-center space-y-3 bg-[#fbfbfb] rounded-2xl border border-[#efefef]">
+                      <div className="py-6 text-center space-y-2 bg-[#fbfbfb] rounded-2xl border border-[#efefef]">
                         <p className="text-xs text-[#626961]">
-                          아직 수집된 생물이 없어요. 첫 야생 생물을 포착해 보세요!
+                          아직 수집된 생물이 없어요.
                         </p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsReportSearchOpen(false);
-                            onOpenLens();
-                          }}
-                          className="h-10 px-4 rounded-xl bg-black text-white text-xs font-bold cursor-pointer"
-                        >
-                          자연 카메라 열기
-                        </button>
+                        <p className="text-xs text-[#8c948a] font-medium">
+                          하단 가운데 렌즈 버튼을 눌러 첫 야생 생물을 포착해 보세요.
+                        </p>
                       </div>
                     )}
                   </div>

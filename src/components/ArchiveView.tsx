@@ -406,7 +406,8 @@ export function ArchiveView({
 
   const availableCategories = [
     { id: 'all', label: '전체', icon: Compass },
-    ...capturedCategories,
+    ...(primaryCatId ? capturedCategories.filter(c => c.id === primaryCatId) : []),
+    ...capturedCategories.filter(c => c.id !== primaryCatId),
   ];
 
   const tabsRef = useRef<HTMLDivElement>(null);
@@ -1055,13 +1056,10 @@ export function ArchiveView({
                     <span>로그인하고 10칸 받기</span>
                   </button>
                 ) : (
-                  <button
-                    onClick={onOpenLens}
-                    className="h-12 px-6 bg-black hover:bg-[#202320] text-white text-sm font-bold rounded-xl transition-all inline-flex items-center gap-2 cursor-pointer"
-                  >
-                    <Camera className="w-4 h-4 text-[#c4eb43]" />
-                    <span>렌즈로 첫 생물 포착하기</span>
-                  </button>
+                  <p className="text-xs text-[#8c948a] font-medium flex items-center justify-center gap-1.5 pt-1">
+                    <Camera className="w-3.5 h-3.5 text-[#6d8911]" />
+                    <span>하단 가운데 렌즈 버튼을 눌러 첫 야생 생물을 포착해 보세요.</span>
+                  </p>
                 )}
               </div>
             ) : null}
@@ -1235,6 +1233,12 @@ export function ArchiveView({
               >
                 {availableCategories.map((cat) => {
                   const isActive = selectedCategory === cat.id;
+                  const catCount =
+                    cat.id === 'all'
+                      ? userCollectedList.length
+                      : userCollectedList.filter((sp) =>
+                          matchesArchiveCategory(sp.category, cat.id as SpecimenCategory)
+                        ).length;
                   return (
                     <button
                       key={cat.id}
@@ -1255,6 +1259,13 @@ export function ArchiveView({
                     >
                       {cat.id !== 'all' && <span>{getCategoryIcon(cat.id)}</span>}
                       <span>{cat.label}</span>
+                      <span
+                        className={`text-[11px] tabular-nums font-bold ${
+                          isActive ? 'text-white/80' : 'text-[#8c948a]'
+                        }`}
+                      >
+                        {catCount}
+                      </span>
                     </button>
                   );
                 })}
@@ -1377,107 +1388,9 @@ export function ArchiveView({
                       전체 도감 보기
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={onOpenLens}
-                    className="h-11 px-4 rounded-xl text-xs font-bold bg-white text-[#202320] border border-[#e6e9e5] hover:bg-[#f4f5f4] transition-colors flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Camera className="w-3.5 h-3.5 text-[#626961]" />
-                    <span>생태 렌즈 촬영</span>
-                  </button>
                 </div>
               </div>
             ) : null}
-
-            {/* C-01g Collapsible Daily Quest Bar */}
-            {showQuestBar && !isQuestBarCollapsed && orderedDailyQuests.length > 0 && (() => {
-              const activeQ = orderedDailyQuests[questCardIdx] || orderedDailyQuests[0];
-              return (
-                <div className="bg-white rounded-[20px] border border-[#e6e9e5] p-3.5 shadow-2xs space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold text-[#6d8911] tabular-nums">
-                      오늘의 퀘스트 · {dailyDoneCount}/{orderedDailyQuests.length}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsQuestBarCollapsed(true);
-                        try {
-                          localStorage.setItem('moalog_quest_bar_collapsed', 'true');
-                          if (allQuestsDoneToday) {
-                            localStorage.setItem('moalog_quest_bar_done_dismissed', todayQuestKey);
-                            setQuestDoneDismissedDate(todayQuestKey);
-                          }
-                        } catch {}
-                      }}
-                      className="min-h-[32px] px-2 text-[11px] font-semibold text-[#8c948a] hover:text-[#202320] cursor-pointer"
-                    >
-                      {allQuestsDoneToday ? '닫기' : '접기'}
-                    </button>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setQuestCardIdx((i) => (i - 1 + orderedDailyQuests.length) % orderedDailyQuests.length)
-                      }
-                      className="w-11 h-11 rounded-xl bg-[#f4f5f4] hover:bg-[#e6e9e5] flex items-center justify-center text-[#555c54] shrink-0 cursor-pointer"
-                      aria-label="이전 퀘스트"
-                    >
-                      <ChevronLeft className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (allQuestsDoneToday) {
-                          try {
-                            localStorage.setItem('moalog_quest_bar_done_dismissed', todayQuestKey);
-                            setQuestDoneDismissedDate(todayQuestKey);
-                          } catch {}
-                        }
-                        onOpenQuestModal();
-                      }}
-                      className="flex-1 min-w-0 min-h-[44px] px-2 text-left flex items-center justify-between gap-2 cursor-pointer"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
-                              activeQ.completed
-                                ? 'bg-[#f4fbdd] text-[#6d8911]'
-                                : 'bg-[#f4f5f4] text-[#626961]'
-                            }`}
-                          >
-                            {activeQ.completed ? '완료' : '남음'}
-                          </span>
-                          <span className="text-[11px] text-[#8c948a] tabular-nums">
-                            {questCardIdx + 1}/{orderedDailyQuests.length}
-                          </span>
-                        </div>
-                        <p className="text-[13px] font-bold text-[#202320] truncate mt-0.5">
-                          {activeQ.title}
-                        </p>
-                      </div>
-                      <span
-                        className={`text-[12px] font-bold shrink-0 tabular-nums ${
-                          activeQ.completed ? 'text-[#6d8911]' : 'text-[#202320]'
-                        }`}
-                      >
-                        {activeQ.completed ? '받음' : `+${activeQ.xpReward} XP`}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setQuestCardIdx((i) => (i + 1) % orderedDailyQuests.length)}
-                      className="w-11 h-11 rounded-xl bg-[#f4f5f4] hover:bg-[#e6e9e5] flex items-center justify-center text-[#555c54] shrink-0 cursor-pointer"
-                      aria-label="다음 퀘스트"
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })()}
           </div>
         ) : (
           /* ================= [TAB 2] REPORT VIEW ================= */
@@ -1775,21 +1688,112 @@ export function ArchiveView({
         </div>
       )}
 
-      {/* Collapsed C-01g Quest Pill */}
-      {showQuestBar && isQuestBarCollapsed && (
-        <button
-          type="button"
-          onClick={() => {
-            setIsQuestBarCollapsed(false);
-            try {
-              localStorage.setItem('moalog_quest_bar_collapsed', 'false');
-            } catch {}
-          }}
-          className="fixed bottom-20 right-4 z-30 min-h-[44px] px-4 rounded-full bg-white border border-[#e6e9e5] shadow-md text-[12px] font-bold text-[#202320] flex items-center gap-1.5 cursor-pointer hover:border-[#202320]"
-        >
-          <Sparkles className="w-3.5 h-3.5 text-[#6d8911]" />
-          <span className="tabular-nums">퀘스트 {dailyDoneCount}/{orderedDailyQuests.length}</span>
-        </button>
+      {/* C-01g Persistent Floating Daily Quest Widget (Persistent whether collapsed or expanded) */}
+      {showQuestBar && orderedDailyQuests.length > 0 && (
+        isQuestBarCollapsed ? (
+          <button
+            type="button"
+            onClick={() => {
+              setIsQuestBarCollapsed(false);
+              try {
+                localStorage.setItem('moalog_quest_bar_collapsed', 'false');
+              } catch {}
+            }}
+            className="fixed bottom-20 right-4 z-30 min-h-[44px] px-4 rounded-full bg-white border border-[#e6e9e5] shadow-lg hover:shadow-xl text-[12px] font-bold text-[#202320] flex items-center gap-1.5 cursor-pointer hover:border-[#202320] transition-all"
+            title="오늘의 퀘스트 펼치기"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#6d8911]" />
+            <span className="tabular-nums">퀘스트 {dailyDoneCount}/{orderedDailyQuests.length}</span>
+          </button>
+        ) : (() => {
+          const activeQ = orderedDailyQuests[questCardIdx] || orderedDailyQuests[0];
+          return (
+            <div className="fixed bottom-20 right-4 z-30 w-[calc(100vw-32px)] max-w-sm bg-white rounded-2xl border border-[#e6e9e5] shadow-2xl p-3.5 space-y-2 animate-fadeIn">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-[#6d8911] tabular-nums flex items-center gap-1">
+                  <Sparkles className="w-3 h-3 text-[#6d8911]" />
+                  <span>오늘의 퀘스트 · {dailyDoneCount}/{orderedDailyQuests.length}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsQuestBarCollapsed(true);
+                    try {
+                      localStorage.setItem('moalog_quest_bar_collapsed', 'true');
+                      if (allQuestsDoneToday) {
+                        localStorage.setItem('moalog_quest_bar_done_dismissed', todayQuestKey);
+                        setQuestDoneDismissedDate(todayQuestKey);
+                      }
+                    } catch {}
+                  }}
+                  className="min-h-[28px] px-2 text-[11px] font-semibold text-[#8c948a] hover:text-[#202320] cursor-pointer"
+                >
+                  {allQuestsDoneToday ? '닫기' : '접기'}
+                </button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setQuestCardIdx((i) => (i - 1 + orderedDailyQuests.length) % orderedDailyQuests.length)
+                  }
+                  className="w-10 h-10 rounded-xl bg-[#f4f5f4] hover:bg-[#e6e9e5] flex items-center justify-center text-[#555c54] shrink-0 cursor-pointer"
+                  aria-label="이전 퀘스트"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (allQuestsDoneToday) {
+                      try {
+                        localStorage.setItem('moalog_quest_bar_done_dismissed', todayQuestKey);
+                        setQuestDoneDismissedDate(todayQuestKey);
+                      } catch {}
+                    }
+                    onOpenQuestModal();
+                  }}
+                  className="flex-1 min-w-0 min-h-[44px] px-2 text-left flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
+                          activeQ.completed
+                            ? 'bg-[#f4fbdd] text-[#6d8911]'
+                            : 'bg-[#f4f5f4] text-[#626961]'
+                        }`}
+                      >
+                        {activeQ.completed ? '완료' : '진행중'}
+                      </span>
+                      <span className="text-[11px] text-[#8c948a] tabular-nums">
+                        {questCardIdx + 1}/{orderedDailyQuests.length}
+                      </span>
+                    </div>
+                    <p className="text-[13px] font-bold text-[#202320] truncate mt-0.5">
+                      {activeQ.title}
+                    </p>
+                  </div>
+                  <span
+                    className={`text-[12px] font-bold shrink-0 tabular-nums ${
+                      activeQ.completed ? 'text-[#6d8911]' : 'text-[#202320]'
+                    }`}
+                  >
+                    {activeQ.completed ? '받음' : `+${activeQ.xpReward} XP`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuestCardIdx((i) => (i + 1) % orderedDailyQuests.length)}
+                  className="w-10 h-10 rounded-xl bg-[#f4f5f4] hover:bg-[#e6e9e5] flex items-center justify-center text-[#555c54] shrink-0 cursor-pointer"
+                  aria-label="다음 퀘스트"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          );
+        })()
       )}
 
       {/* C-01n One-time Subscription Expired Notice Sheet */}

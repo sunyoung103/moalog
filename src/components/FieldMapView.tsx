@@ -135,12 +135,30 @@ type MapCategoryFilter =
   | 'fishes'
   | 'fungi';
 
-const MAP_CATEGORY_FILTERS: {
+const personaToMapCat: Record<string, MapCategoryFilter> = {
+  botanist: 'plants',
+  plants: 'plants',
+  birder: 'birds',
+  birds: 'birds',
+  entomologist: 'insects',
+  insects: 'insects',
+  mammalogist: 'mammals',
+  mammals: 'mammals',
+  herpetologist: 'herptiles',
+  reptiles: 'herptiles',
+  amphibians: 'herptiles',
+  ichthyologist: 'fishes',
+  fishes: 'fishes',
+  mycologist: 'fungi',
+  fungi: 'fungi',
+};
+
+const BASE_MAP_CATEGORY_FILTERS: Array<{
   id: MapCategoryFilter;
   label: string;
   emoji: string;
   color: string;
-}[] = [
+}> = [
   { id: 'all', label: '전체', emoji: '', color: '#202320' },
   { id: 'plants', label: '식물', emoji: '🌿', color: '#4d9a2a' },
   { id: 'insects', label: '곤충', emoji: '🐝', color: '#e0a800' },
@@ -655,6 +673,24 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
   // Persona & Real Title
   const activePersonaKey = userStats?.persona || 'general';
   const currentPersona = NATURALIST_PERSONAS[activePersonaKey] || NATURALIST_PERSONAS.general;
+  const primaryMapCatId = personaToMapCat[activePersonaKey] || null;
+
+  const orderedMapCategories = useMemo(() => {
+    const nonAll = BASE_MAP_CATEGORY_FILTERS.filter((c) => c.id !== 'all');
+    let sorted = [...nonAll];
+    if (primaryMapCatId) {
+      const idx = sorted.findIndex((c) => c.id === primaryMapCatId);
+      if (idx > -1) {
+        const [matched] = sorted.splice(idx, 1);
+        sorted.unshift(matched);
+      }
+    }
+    return [
+      BASE_MAP_CATEGORY_FILTERS[0], // 'all' (전체)
+      ...sorted,
+    ];
+  }, [primaryMapCatId]);
+
   const titleInfo = useMemo(
     () => getExplorerTitleInfo(specimens, userStats, userAccount),
     [specimens, userStats, userAccount]
@@ -1253,18 +1289,37 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
       const isOwnMemo = memo.authorId === 'me';
       const isPrivateMemo = memo.visibility === 'private';
       if (memo.isProtectedSpecies) {
-        const protectionZone = L.circle([memo.lat, memo.lng], {
-          radius: 1500,
+        // Count overlapping protected records at this approximate coordinate cell for micro-spreading
+        const pCell = `${memo.lat.toFixed(3)}_${memo.lng.toFixed(3)}`;
+        // We calculate spread index for protected memos as well
+        const pCellTotal = visibleMemos.filter(
+          (m) => m.isProtectedSpecies && `${m.lat.toFixed(3)}_${m.lng.toFixed(3)}` === pCell
+        ).length;
+        const pCellIdx = visibleMemos
+          .filter((m) => m.isProtectedSpecies && `${m.lat.toFixed(3)}_${m.lng.toFixed(3)}` === pCell)
+          .findIndex((m) => m.id === memo.id);
+
+        let pLat = memo.lat;
+        let pLng = memo.lng;
+        if (pCellTotal > 1 && pCellIdx >= 0) {
+          const pAngle = (pCellIdx / pCellTotal) * Math.PI * 2;
+          const pSpread = 0.0035; // ~350m offset ring
+          pLat += Math.cos(pAngle) * pSpread;
+          pLng += Math.sin(pAngle) * pSpread;
+        }
+
+        const protectionZone = L.circle([pLat, pLng], {
+          radius: 1200,
           color: '#6d8911',
           weight: 1.5,
           dashArray: '5, 5',
           fillColor: '#c4eb43',
-          fillOpacity: isSelected ? 0.22 : 0.1,
+          fillOpacity: isSelected ? 0.25 : 0.08,
         });
         protectionZone.on('click', () => {
           setSelectedPinSpecimen(null);
           setSelectedPinMemo(memo);
-          mapInstanceRef.current?.flyTo([memo.lat, memo.lng], Math.max(15, mapZoom), { duration: 0.55 });
+          mapInstanceRef.current?.flyTo([pLat, pLng], Math.max(15, mapZoom), { duration: 0.55 });
         });
         communityGroup.addLayer(protectionZone);
 
@@ -1288,11 +1343,11 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
           iconSize: [0, 0],
           iconAnchor: [0, 0],
         });
-        const badgeMarker = L.marker([memo.lat, memo.lng], { icon: zoneBadgeIcon });
+        const badgeMarker = L.marker([pLat, pLng], { icon: zoneBadgeIcon });
         badgeMarker.on('click', () => {
           setSelectedPinSpecimen(null);
           setSelectedPinMemo(memo);
-          mapInstanceRef.current?.flyTo([memo.lat, memo.lng], Math.max(15, mapZoom), { duration: 0.55 });
+          mapInstanceRef.current?.flyTo([pLat, pLng], Math.max(15, mapZoom), { duration: 0.55 });
         });
         communityGroup.addLayer(badgeMarker);
         return;
@@ -1977,7 +2032,7 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
     }
   };
 
-  const selectedCategoryObj = MAP_CATEGORY_FILTERS.find((c) => c.id === selectedMapCategory) || MAP_CATEGORY_FILTERS[0];
+  const selectedCategoryObj = orderedMapCategories.find((c) => c.id === selectedMapCategory) || orderedMapCategories[0];
   const totalVisibleRecordsCount = sortedMemos.length + sortedPoints.length;
   const unscopedRecordsCount =
     visibleMemos.length +
@@ -2202,7 +2257,7 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
 
           {/* Row 2: Pure Horizontal Category Strip */}
           <HorizontalScrollStrip className="flex items-center gap-1.5 pb-0.5 pointer-events-auto">
-            {MAP_CATEGORY_FILTERS.map((cat) => {
+            {orderedMapCategories.map((cat) => {
               const isActive = selectedMapCategory === cat.id;
               return (
                 <button
@@ -2984,7 +3039,7 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
                     stopPropagationOnPointerDown
                     className="flex items-center gap-1.5 pb-0.5"
                   >
-                    {MAP_CATEGORY_FILTERS.map((cat) => {
+                    {orderedMapCategories.map((cat) => {
                       const isActive = selectedMapCategory === cat.id;
                       return (
                         <button
@@ -3046,15 +3101,6 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
                                 className="h-9 px-3.5 rounded-xl bg-[#f4f5f4] text-[12px] font-bold text-[#202320] cursor-pointer"
                               >
                                 필터 초기화
-                              </button>
-                            )}
-                            {onOpenLens && (
-                              <button
-                                type="button"
-                                onClick={onOpenLens}
-                                className="h-9 px-3.5 rounded-xl bg-[#202320] text-[12px] font-bold text-white cursor-pointer"
-                              >
-                                생태 렌즈 촬영
                               </button>
                             )}
                           </div>
@@ -3225,15 +3271,6 @@ export const FieldMapView: React.FC<FieldMapViewProps> = ({
                                 className="h-10 px-4 rounded-xl bg-white border border-[#e6e9e5] text-[12.5px] font-bold text-[#202320] cursor-pointer"
                               >
                                 필터 초기화
-                              </button>
-                            )}
-                            {onOpenLens && (
-                              <button
-                                type="button"
-                                onClick={onOpenLens}
-                                className="h-10 px-4 rounded-xl bg-[#202320] text-[12.5px] font-bold text-white cursor-pointer"
-                              >
-                                생태 렌즈 촬영
                               </button>
                             )}
                           </div>

@@ -28,6 +28,7 @@ import { BadgeUnlockModal } from './components/BadgeUnlockModal';
 import { SharedMemoLandingView } from './components/SharedMemoLandingView';
 import { InviteEventModal } from './components/InviteEventModal';
 import { Toast } from './components/Toast';
+import { ArchiveSearchModal } from './components/ArchiveSearchModal';
 import { DAILY_NEW_SPECIES_XP_CAP, NEW_SPECIES_XP_REWARD, getUnder14DesignFlags } from './utils/levelPolicy';
 import {
   clearPendingReferralStorage,
@@ -218,6 +219,7 @@ export default function App() {
   // Search & Taxonomy breadcrumb filter state
   const [searchQuery, setSearchQuery] = useState('');
   const [taxonomyFilter, setTaxonomyFilter] = useState<string | null>(null);
+  const [isArchiveSearchModalOpen, setIsArchiveSearchModalOpen] = useState(false);
 
   // Notifications & micro interactions
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -1093,6 +1095,7 @@ export default function App() {
           collectedCount={collectedCount}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
+          onOpenSearchModal={() => setIsArchiveSearchModalOpen(true)}
           onOpenMyPage={() => setIsMyPageOpen(true)}
           onOpenSubscriptionModal={() => openSubscriptionModal('general')}
           userStats={userStats}
@@ -1376,6 +1379,16 @@ export default function App() {
         userAccount={userAccount}
         initialMode={globalExportMode}
         onShowToast={showToast}
+      />
+
+      {/* Archive Full-Screen Dedicated Search Modal */}
+      <ArchiveSearchModal
+        isOpen={isArchiveSearchModalOpen}
+        onClose={() => setIsArchiveSearchModalOpen(false)}
+        specimens={activeSpecimens}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        onSelectSpecimen={(sp) => setSelectedSpecimen(sp)}
       />
 
       {/* Explorer Quest & Level Modal */}

@@ -7,6 +7,7 @@ interface HeaderProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onCustomSearchClick?: () => void;
+  onOpenSearchModal?: () => void;
   onOpenMyPage: () => void;
   onOpenSubscriptionModal: () => void;
   userStats: UserStats;
@@ -16,6 +17,7 @@ export const Header: React.FC<HeaderProps> = ({
   searchQuery,
   onSearchChange,
   onCustomSearchClick,
+  onOpenSearchModal,
   onOpenMyPage,
   onOpenSubscriptionModal,
   userStats,
@@ -23,10 +25,10 @@ export const Header: React.FC<HeaderProps> = ({
   const [isSearchOpen, setIsSearchOpen] = useState(false);
 
   useEffect(() => {
-    if (onCustomSearchClick && isSearchOpen) {
+    if ((onCustomSearchClick || onOpenSearchModal) && isSearchOpen) {
       setIsSearchOpen(false);
     }
-  }, [onCustomSearchClick, isSearchOpen]);
+  }, [onCustomSearchClick, onOpenSearchModal, isSearchOpen]);
 
   return (
     <header
@@ -85,6 +87,10 @@ export const Header: React.FC<HeaderProps> = ({
             id="btn-header-search-toggle"
             type="button"
             onClick={() => {
+              if (onOpenSearchModal) {
+                onOpenSearchModal();
+                return;
+              }
               if (onCustomSearchClick) {
                 onCustomSearchClick();
                 return;
@@ -95,14 +101,14 @@ export const Header: React.FC<HeaderProps> = ({
               setIsSearchOpen(!isSearchOpen);
             }}
             className={`w-10 h-10 flex items-center justify-center rounded-full border transition-colors cursor-pointer shrink-0 ${
-              !onCustomSearchClick && (isSearchOpen || searchQuery)
+              searchQuery
                 ? 'bg-black text-white border-black'
                 : 'bg-white text-[#202320] border-[#e6e9e5] hover:bg-[#f4f5f4]'
             }`}
-            aria-label={onCustomSearchClick ? '리포트 검색 열기' : '생물 검색'}
-            title={onCustomSearchClick ? '리포트 검색' : '생물 검색'}
+            aria-label={onOpenSearchModal ? '도감 검색 열기' : onCustomSearchClick ? '리포트 검색 열기' : '생물 검색'}
+            title={onOpenSearchModal ? '도감 검색' : onCustomSearchClick ? '리포트 검색' : '생물 검색'}
           >
-            {!onCustomSearchClick && isSearchOpen ? (
+            {!onOpenSearchModal && !onCustomSearchClick && isSearchOpen ? (
               <X className="w-4 h-4 stroke-[1.8]" />
             ) : (
               <Search className="w-4 h-4 stroke-[1.8]" />
@@ -122,8 +128,8 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* Expandable Search Bar */}
-      {isSearchOpen && (
+      {/* Expandable Search Bar (Fallback when onOpenSearchModal is not passed) */}
+      {!onOpenSearchModal && isSearchOpen && (
         <div className="max-w-4xl mx-auto mt-2.5 animate-fadeIn">
           <div className="relative">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#8c948a]" />
