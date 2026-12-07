@@ -1,4 +1,4 @@
-// 예술 점수 산출 (배율, 시선, 배경, 선명도 4대 도감 사진 지표 기반 채점, 각 25점 만점 총 100점)
+// 포착 점수 산출 (배율, 시선, 배경, 선명도 4대 도감 사진 지표 기반 채점, 각 100점 만점 · 총점은 네 항목의 평균)
 
 export type PhotoGrade = 'S' | 'A' | 'B' | 'C' | 'D' | 'F';
 
@@ -29,12 +29,12 @@ export const getArtScore = (preset: any, seedIndex: number) => {
   }
   seed += seedIndex * 23;
 
-  // 4 criteria (each max 25) -> Total max 100
-  const scale = 19 + (seed % 7); // 19 ~ 25 (배율)
-  const gaze = 19 + ((seed * 3) % 7); // 19 ~ 25 (시선)
-  const background = 19 + ((seed * 7) % 7); // 19 ~ 25 (배경)
-  const sharpness = 19 + ((seed * 11) % 7); // 19 ~ 25 (선명도)
-  const total = Math.min(100, scale + gaze + background + sharpness);
+  // 4 criteria (each max 100) -> Total = arithmetic mean (0~100)
+  const scale = 76 + (seed % 23); // 76 ~ 98 (배율)
+  const gaze = 76 + ((seed * 3) % 23); // 76 ~ 98 (시선)
+  const background = 76 + ((seed * 7) % 23); // 76 ~ 98 (배경)
+  const sharpness = 76 + ((seed * 11) % 23); // 76 ~ 98 (선명도)
+  const total = Math.round((scale + gaze + background + sharpness) / 4);
 
   const grade = computePhotoGrade(total);
   let stars = 3;

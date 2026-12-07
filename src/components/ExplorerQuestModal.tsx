@@ -1,20 +1,20 @@
-import React, { useState, useMemo } from 'react';
-import { X, Check, ChevronRight } from 'lucide-react';
+import React, { useState, useMemo, useEffect } from 'react';
+import { X, Check } from 'lucide-react';
 import { UserStats, Specimen, UserAccount } from '../types';
 import {
   evaluateExplorerBadges,
   EvaluatedBadge,
-  TOTAL_POLICY_BADGES_ADULT,
-  TOTAL_POLICY_BADGES_UNDER14,
 } from '../data/badges';
 import { NATURALIST_PERSONAS } from '../data/hotspots';
 import {
   getLevelFromXp,
   getRequiredXpForLevel,
   getTitleAdjectiveForLevel,
-  getUnder14DesignFlags,
   NEW_SPECIES_XP_REWARD,
 } from '../utils/levelPolicy';
+import { getAppFeatureFlags } from '../utils/launchPolicy';
+import { getTodaysQuests } from '../utils/dailyQuests';
+import { getFreeSlotSummary } from '../utils/referralEvent';
 import { getExplorerTitleInfo } from '../utils/explorerTitles';
 
 interface ExplorerQuestModalProps {
@@ -65,6 +65,13 @@ export const ExplorerQuestModal: React.FC<ExplorerQuestModalProps> = ({
   const [selectedBadge, setSelectedBadge] = useState<EvaluatedBadge | null>(null);
   const [shareBadge, setShareBadge] = useState<EvaluatedBadge | null>(null);
   const [shareToast, setShareToast] = useState<string | null>(null);
+  const [questRevision, setQuestRevision] = useState(0);
+
+  useEffect(() => {
+    const onQuestsUpdated = () => setQuestRevision((n) => n + 1);
+    window.addEventListener('moalog_quests_updated', onQuestsUpdated);
+    return () => window.removeEventListener('moalog_quests_updated', onQuestsUpdated);
+  }, []);
 
   const titleInfo = useMemo(
     () => getExplorerTitleInfo(specimens, userStats, userAccount),
@@ -73,25 +80,21 @@ export const ExplorerQuestModal: React.FC<ExplorerQuestModalProps> = ({
 
   if (!isOpen) return null;
 
-  const { under14, showShare } = getUnder14DesignFlags(userAccount);
+  const { showShare, totalBadgesCount: totalPolicyCount } = getAppFeatureFlags(userAccount);
   const badges = evaluateExplorerBadges(specimens, userStats, userAccount);
   const unlockedBadges = badges.filter((b) => b.isUnlocked);
-  const inProgressBadges = badges
-    .filter((b) => !b.isUnlocked)
-    .sort((a, b) => b.progressPct - a.progressPct || a.targetProgress - b.targetProgress);
+  const uncollectedBadges = badges.filter((b) => !b.isUnlocked);
 
   const unlockedCount = unlockedBadges.length;
-  const totalPolicyCount = under14 ? TOTAL_POLICY_BADGES_UNDER14 : TOTAL_POLICY_BADGES_ADULT;
-  const closestBadge = inProgressBadges[0] || null;
 
   const displayedBadges =
     badgeFilter === 'unlocked'
       ? unlockedBadges
       : badgeFilter === 'in_progress'
-      ? inProgressBadges
-      : [...unlockedBadges, ...inProgressBadges];
+      ? uncollectedBadges
+      : [...unlockedBadges, ...uncollectedBadges];
 
-  const collectedCount = specimens.filter((s) => s.isCollected && !s.isPending).length;
+  const collectedCount = specimens.filter((s) => s.isCollected && !s.isPending && !s.isDeleted).length;
   const exp = Math.max(userStats.exp || 0, collectedCount * NEW_SPECIES_XP_REWARD);
   const currentLevel = getLevelFromXp(exp);
 
@@ -109,37 +112,15 @@ export const ExplorerQuestModal: React.FC<ExplorerQuestModalProps> = ({
     : null;
 
   const progressPct = nextTierLevel
-    ? Math.min(100, Math.max(4, ((exp - currentTierBaseXp) / Math.max(1, nextTierXp - currentTierBaseXp)) * 100))
+    ? exp > 0
+      ? Math.min(100, Math.max(4, ((exp - currentTierBaseXp) / Math.max(1, nextTierXp - currentTierBaseXp)) * 100))
+      : 0
     : 100;
 
-  const streakDays = userStats.streakDays || 0;
-  const dailyQuests = [
-    {
-      id: 'q1',
-      title: '오늘의 첫 포착',
-      caption: '1종 기록하기',
-      progress: `${Math.min(1, collectedCount)}/1`,
-      reward: '+10 XP',
-      done: collectedCount > 0,
-    },
-    {
-      id: 'q2',
-      title: '도감 3종 컬렉션',
-      caption: '서로 다른 생물 모으기',
-      progress: `${Math.min(3, collectedCount)}/3`,
-      reward: '+10 XP',
-      done: collectedCount >= 3,
-    },
-    {
-      id: 'q3',
-      title: '연속 탐험 챌린지',
-      caption: '이틀 연속 기록 달성',
-      progress: `${Math.min(2, streakDays)}/2일`,
-      reward: '+10 XP',
-      done: streakDays >= 2,
-    },
-  ];
-  const dailyDoneCount = dailyQuests.filter((q) => q.done).length;
+  const slotSummary = getFreeSlotSummary(userStats, collectedCount);
+  void questRevision;
+  const dailyQuests = getTodaysQuests(userStats, userAccount, slotSummary.isFull);
+  const dailyDoneCount = dailyQuests.filter((q) => q.completed).length;
 
   const safeNickname = userAccount?.isLoggedIn
     ? `@${userAccount.nickname || (userAccount.email ? userAccount.email.split('@')[0] : userAccount.name) || 'explorer'}`
@@ -214,10 +195,10 @@ export const ExplorerQuestModal: React.FC<ExplorerQuestModalProps> = ({
             </p>
           </div>
 
-          {/* Today's Explorer Quests */}
+          {/* Today's Explorer Quests (C-01g4 read-only) */}
           <div className="bg-white rounded-[20px] border border-[#e6e9e5] p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[13px] font-bold text-[#202320]">오늘의 탐험 퀘스트</span>
+              <span className="text-[13px] font-bold text-[#202320]">오늘의 퀘스트</span>
               <span className="text-[11px] font-bold text-[#6d8911] tabular-nums">
                 {dailyDoneCount} / {dailyQuests.length} 완료
               </span>
@@ -228,90 +209,51 @@ export const ExplorerQuestModal: React.FC<ExplorerQuestModalProps> = ({
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span
                       className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
-                        q.done
+                        q.completed
                           ? 'bg-[#202320] text-[#c4eb43]'
                           : 'border border-dashed border-[#cfd4ce]'
                       }`}
                     >
-                      {q.done && <Check className="w-3 h-3 stroke-[3]" />}
+                      {q.completed && <Check className="w-3 h-3 stroke-[3]" />}
                     </span>
                     <div className="min-w-0">
                       <p
                         className={`text-[13px] font-bold truncate ${
-                          q.done ? 'text-[#8c948a]' : 'text-[#202320]'
+                          q.completed ? 'text-[#8c948a]' : 'text-[#202320]'
                         }`}
                       >
                         {q.title}
                       </p>
-                      <p className="text-[11px] text-[#8c948a] truncate tabular-nums">
-                        {q.caption} · {q.progress}
+                      <p className="text-[11px] text-[#8c948a] truncate">
+                        {q.desc}
                       </p>
                     </div>
                   </div>
                   <span
                     className={`text-[11px] font-bold shrink-0 tabular-nums whitespace-nowrap ${
-                      q.done ? 'text-[#6d8911]' : 'text-[#202320]'
+                      q.completed ? 'text-[#6d8911]' : 'text-[#202320]'
                     }`}
                   >
-                    {q.done ? '완료' : q.reward}
+                    {q.completed ? '받음' : `+${q.xpReward} XP`}
                   </span>
                 </div>
               ))}
             </div>
           </div>
 
-          {/* Closest Goal Spotlight */}
-          {closestBadge && (
-            <button
-              type="button"
-              onClick={() => setSelectedBadge(closestBadge)}
-              className="w-full text-left bg-white rounded-[20px] border border-[#e6e9e5] hover:border-[#202320] p-4 space-y-2.5 transition-colors cursor-pointer"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[#626961]">달성 임박 뱃지</span>
-                <span className="text-xs font-bold text-[#6d8911] tabular-nums">
-                  {closestBadge.currentProgress} / {closestBadge.targetProgress}
-                  {closestBadge.progressUnit}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-[#f4f5f4] border border-[#e6e9e5] flex items-center justify-center text-xl shrink-0">
-                  {closestBadge.icon}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-[14px] font-bold text-[#202320] truncate">
-                      {closestBadge.title}
-                    </h3>
-                    <ChevronRight className="w-4 h-4 text-[#8c948a] shrink-0" />
-                  </div>
-                  <p className="text-xs text-[#626961] truncate mt-0.5">{closestBadge.desc}</p>
-                </div>
-              </div>
-
-              <div className="w-full h-1.5 bg-[#f4f5f4] rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-[#202320] rounded-full transition-all duration-500"
-                  style={{ width: `${Math.max(4, closestBadge.progressPct)}%` }}
-                />
-              </div>
-            </button>
-          )}
-
-          {/* Filter Segmented Control + Badge Grid */}
+          {/* Filter Segmented Control + Binary Badge Grid */}
           <div className="space-y-3">
             <div className="flex items-center gap-1 p-1 bg-[#f4f5f4] rounded-xl">
               {[
                 { id: 'all' as const, label: `전체 ${badges.length}` },
                 { id: 'unlocked' as const, label: `획득 ${unlockedCount}` },
-                { id: 'in_progress' as const, label: `도전 중 ${inProgressBadges.length}` },
+                { id: 'in_progress' as const, label: `미획득 ${uncollectedBadges.length}` },
               ].map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => setBadgeFilter(tab.id)}
-                  className={`flex-1 py-2 rounded-lg text-xs transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
+                  className={`flex-1 min-h-[40px] py-2 rounded-lg text-xs transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
                     badgeFilter === tab.id
                       ? 'bg-white text-[#202320] font-bold shadow-2xs'
                       : 'text-[#626961] font-medium hover:text-[#202320]'
@@ -342,7 +284,7 @@ export const ExplorerQuestModal: React.FC<ExplorerQuestModalProps> = ({
                         badge
                       )}`}
                     >
-                      <span className={badge.isUnlocked ? '' : 'grayscale opacity-45'}>
+                      <span className={badge.isUnlocked ? '' : 'grayscale opacity-40'}>
                         {badge.icon}
                       </span>
                       {badge.isUnlocked && (
@@ -356,24 +298,13 @@ export const ExplorerQuestModal: React.FC<ExplorerQuestModalProps> = ({
                       {badge.title}
                     </span>
 
-                    {badge.isUnlocked ? (
-                      <span className="mt-1 text-[10px] font-semibold text-[#6d8911] tabular-nums">
-                        {getTierBadgeLabel(badge.tier)}
-                      </span>
-                    ) : (
-                      <div className="w-full mt-1.5 space-y-1">
-                        <div className="w-full h-1 bg-[#f4f5f4] rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-[#8c948a] rounded-full"
-                            style={{ width: `${Math.max(4, badge.progressPct)}%` }}
-                          />
-                        </div>
-                        <span className="block text-[10px] font-medium text-[#8c948a] tabular-nums">
-                          {badge.currentProgress}/{badge.targetProgress}
-                          {badge.progressUnit}
-                        </span>
-                      </div>
-                    )}
+                    <span
+                      className={`mt-1 text-[10px] font-semibold tabular-nums ${
+                        badge.isUnlocked ? 'text-[#6d8911]' : 'text-[#8c948a]'
+                      }`}
+                    >
+                      {badge.isUnlocked ? getTierBadgeLabel(badge.tier) : '미획득'}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -402,12 +333,8 @@ export const ExplorerQuestModal: React.FC<ExplorerQuestModalProps> = ({
             </div>
 
             <div className="flex items-start gap-4">
-              <div
-                className={`w-20 h-20 rounded-[22px] shrink-0 flex items-center justify-center text-4xl border ${getTierSurfaceClasses(
-                  selectedBadge
-                )}`}
-              >
-                <span className={selectedBadge.isUnlocked ? '' : 'grayscale opacity-45'}>
+                <div className="w-20 h-20 rounded-[22px] shrink-0 flex items-center justify-center text-4xl border bg-[#f4f5f4] border-[#e6e9e5]">
+                <span className={selectedBadge.isUnlocked ? '' : 'grayscale opacity-40'}>
                   {selectedBadge.icon}
                 </span>
               </div>
@@ -417,29 +344,13 @@ export const ExplorerQuestModal: React.FC<ExplorerQuestModalProps> = ({
                   {selectedBadge.desc}
                 </p>
 
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[11px] font-semibold tabular-nums">
-                    <span className={selectedBadge.isUnlocked ? 'text-[#6d8911]' : 'text-[#626961]'}>
-                      {selectedBadge.isUnlocked
-                        ? selectedBadge.unlockedAt
-                          ? `${selectedBadge.unlockedAt} 획득`
-                          : '획득 완료'
-                        : '달성 진행도'}
-                    </span>
-                    <span className="text-[#202320]">
-                      {selectedBadge.currentProgress} / {selectedBadge.targetProgress}
-                      {selectedBadge.progressUnit}
-                    </span>
-                  </div>
-                  <div className="w-full h-1.5 bg-[#f4f5f4] rounded-full overflow-hidden">
-                    <div
-                      className={`h-full rounded-full ${
-                        selectedBadge.isUnlocked ? 'bg-[#c4eb43]' : 'bg-[#202320]'
-                      }`}
-                      style={{ width: `${Math.max(4, selectedBadge.progressPct)}%` }}
-                    />
-                  </div>
-                </div>
+                <p className={`text-[12px] font-semibold tabular-nums ${selectedBadge.isUnlocked ? 'text-[#6d8911]' : 'text-[#8c948a]'}`}>
+                  {selectedBadge.isUnlocked
+                    ? selectedBadge.unlockedAt
+                      ? `${selectedBadge.unlockedAt} 획득`
+                      : '획득 완료'
+                    : '미획득'}
+                </p>
               </div>
             </div>
 

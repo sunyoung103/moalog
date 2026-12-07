@@ -273,12 +273,30 @@ export function playSynthesizedBioSound(category: string, onEnd?: () => void): (
     }
 
     let isPlaying = true;
-    let timerId: any = null;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    let activeNoiseSource: AudioBufferSourceNode | null = null;
 
     const stop = () => {
+      if (!isPlaying) return;
       isPlaying = false;
-      if (timerId) clearTimeout(timerId);
-      if (onEnd) onEnd();
+      if (timerId) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      if (activeNoiseSource) {
+        try {
+          activeNoiseSource.stop();
+        } catch {
+          // already stopped
+        }
+        activeNoiseSource = null;
+      }
+      if (currentSynthStop === stop) {
+        currentSynthStop = null;
+      }
+      if (typeof onEnd === 'function') {
+        onEnd();
+      }
     };
 
     currentSynthStop = stop;
@@ -357,6 +375,7 @@ export function playSynthesizedBioSound(category: string, onEnd?: () => void): (
 
       const whiteNoise = audioCtx.createBufferSource();
       whiteNoise.buffer = buffer;
+      activeNoiseSource = whiteNoise;
 
       const filter = audioCtx.createBiquadFilter();
       filter.type = 'bandpass';

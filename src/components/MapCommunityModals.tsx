@@ -14,7 +14,6 @@ import {
   BIOBLITZ_HOTSPOTS,
   BioBlitzCenter,
   EXPLORER_LEVEL_RANKING_SEED,
-  EXPLORER_PUBLIC_SPECIMENS,
   INITIAL_EXPLORER_PROFILES,
   REPORT_REASONS,
   detectProtectedSpecies,
@@ -23,17 +22,15 @@ import {
 import {
   evaluateExplorerBadges,
   EvaluatedBadge,
-  TOTAL_POLICY_BADGES_ADULT,
-  TOTAL_POLICY_BADGES_UNDER14,
 } from '../data/badges';
 import { obfuscateCoordinates, getProtectedRegionLabel } from '../utils/imagePrivacy';
 import {
   getLevelFromXp,
   getRequiredXpForLevel,
   getTitleAdjectiveForLevel,
-  getUnder14DesignFlags,
   NEW_SPECIES_XP_REWARD,
 } from '../utils/levelPolicy';
+import { getAppFeatureFlags, SoonOpenFeatureKey, isStage2PreviewMode, setStage2PreviewMode } from '../utils/launchPolicy';
 import { getExplorerTitleInfo } from '../utils/explorerTitles';
 import { getSpeciesTaxonomyCategoryLabel } from '../utils/speciesNameHelper';
 import {
@@ -72,8 +69,24 @@ import {
   Download,
   Copy,
   BookOpen,
+  Loader2,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import { HorizontalScrollStrip } from './HorizontalScrollStrip';
+import {
+  classifySearchIntent,
+  detectRegionContext,
+  formatDistanceForUser,
+  getMemoScore,
+  getSpecimenBestScore,
+  isExplicitOverseasQuery,
+  isKoreaCoord,
+  isMemoInKorea,
+  isPlaceInKorea,
+  matchesRegionOrText,
+  rankMajorPlacesForRegion,
+  searchGlobalPlacesNominatim,
+} from '../utils/mapSearchSmart';
 
 function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371;
@@ -88,9 +101,8 @@ function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): nu
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-function formatDistanceLabel(km: number): string {
-  if (km < 1) return `${Math.max(50, Math.round(km * 1000))}m`;
-  return `${km.toFixed(1)}km`;
+function formatDistanceLabel(km: number, unitSystem: 'metric' | 'imperial' = 'metric'): string {
+  return formatDistanceForUser(km, unitSystem);
 }
 
 export function resolveMemoPlace(memo: CommunityMemo, allMemos: CommunityMemo[] = []): BioBlitzCenter {
@@ -178,7 +190,7 @@ export const PlaceDetailModal: React.FC<PlaceDetailModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="w-10 h-10 rounded-full bg-white border border-[#e6e9e5] flex items-center justify-center text-[#202320] cursor-pointer shadow-2xs"
+              className="w-11 h-11 rounded-full bg-white border border-[#e6e9e5] flex items-center justify-center text-[#202320] cursor-pointer shadow-2xs shrink-0"
               aria-label="뒤로"
             >
               <ChevronLeft className="w-5 h-5" />
@@ -187,7 +199,7 @@ export const PlaceDetailModal: React.FC<PlaceDetailModalProps> = ({
             <button
               type="button"
               onClick={() => onToggleBookmarkPlace(place.id)}
-              className={`h-10 px-3.5 rounded-full border flex items-center gap-1.5 text-xs font-bold cursor-pointer shadow-2xs shrink-0 ${
+              className={`h-11 px-3.5 rounded-full border flex items-center gap-1.5 text-xs font-bold cursor-pointer shadow-2xs shrink-0 ${
                 isBookmarked
                   ? 'bg-[#f4fbdd] border-[#c4eb43] text-[#6d8911]'
                   : 'bg-white border-[#e6e9e5] text-[#202320] hover:bg-[#f4f5f4]'
@@ -199,7 +211,7 @@ export const PlaceDetailModal: React.FC<PlaceDetailModalProps> = ({
             </button>
           </div>
 
-          <div className="px-4 pt-2 pb-6 overflow-y-auto flex-1 space-y-5 scrollbar-none">
+          <div className="px-4 pt-2 pb-8 overflow-y-auto overscroll-contain flex-1 space-y-5 scrollbar-none">
             {/* Location Mini-Card */}
             <div className="bg-white rounded-[20px] border border-[#e6e9e5] p-3 flex items-center gap-3.5">
               <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-[#eef5df] via-[#e2edcf] to-[#d6e6bc] border border-[#dce8c7] flex items-center justify-center relative shrink-0 overflow-hidden">
@@ -342,12 +354,10 @@ export const ClusterRecordsModal: React.FC<ClusterRecordsModalProps> = ({
   onClose,
   onSelectMemo,
   onSelectSpecimen,
-  onSelectPublicEntry,
 }) => {
   if (!cluster) return null;
 
-  const publicEntries = cluster.publicEntries || [];
-  const totalCount = cluster.memos.length + cluster.specimens.length + publicEntries.length;
+  const totalCount = cluster.memos.length + cluster.specimens.length;
 
   const popoverWidth = 244;
   const hasAnchor = Boolean(anchorPoint && anchorPoint.width > 0 && anchorPoint.height > 0);
@@ -368,7 +378,7 @@ export const ClusterRecordsModal: React.FC<ClusterRecordsModalProps> = ({
         left: boxLeft,
         ...(placeBelow
           ? { top: Math.min(anchorPoint!.y + 26, Math.max(120, anchorPoint!.height - 190)) }
-          : { bottom: Math.max(92, anchorPoint!.height - anchorPoint!.y + 26) }),
+          : { bottom: Math.max(114, anchorPoint!.height - anchorPoint!.y + 26) }),
       }
     : {
         width: popoverWidth,
@@ -390,14 +400,14 @@ export const ClusterRecordsModal: React.FC<ClusterRecordsModalProps> = ({
       >
         <div className="relative bg-white rounded-2xl shadow-xl border border-[#e6e9e5] overflow-hidden flex flex-col">
           {/* Minimal Header */}
-          <div className="px-3 py-2 border-b border-[#f2f3f2] flex items-center justify-between gap-2">
+          <div className="px-3 py-1.5 border-b border-[#f2f3f2] flex items-center justify-between gap-2">
             <span className="text-[12px] font-bold text-[#202320] tabular-nums">
               {totalCount}개 기록
             </span>
             <button
               type="button"
               onClick={onClose}
-              className="w-9 h-9 -mr-1 rounded-full hover:bg-[#f4f5f4] flex items-center justify-center text-[#8c948a] hover:text-[#202320] cursor-pointer"
+              className="w-11 h-11 -mr-1.5 rounded-full hover:bg-[#f4f5f4] flex items-center justify-center text-[#8c948a] hover:text-[#202320] cursor-pointer"
               aria-label="닫기"
             >
               <X className="w-4 h-4" />
@@ -405,7 +415,7 @@ export const ClusterRecordsModal: React.FC<ClusterRecordsModalProps> = ({
           </div>
 
           {/* Compact Unpacked List */}
-          <div className="max-h-[192px] overflow-y-auto divide-y divide-[#f3f4f3] scrollbar-thin">
+          <div className="max-h-[192px] overflow-y-auto overscroll-contain divide-y divide-[#f3f4f3] scrollbar-thin">
             {cluster.specimens.map((sp) => {
               const thumb = sp.originalImage || sp.stickerImage || sp.observations?.[0]?.photoUrl || '';
               return (
@@ -447,45 +457,6 @@ export const ClusterRecordsModal: React.FC<ClusterRecordsModalProps> = ({
                 </button>
               );
             })}
-
-            {publicEntries.map((entry) => (
-              <button
-                key={`cluster-pub-${entry.id}`}
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onSelectPublicEntry?.(entry);
-                }}
-                className="w-full min-h-[44px] px-3 py-2 hover:bg-[#fafbfa] flex items-center gap-2.5 text-left cursor-pointer transition-colors"
-              >
-                <div className="w-8 h-8 rounded-lg bg-[#f4fbdd] overflow-hidden shrink-0 flex items-center justify-center">
-                  {entry.photoUrl ? (
-                    <img
-                      src={entry.photoUrl}
-                      alt={entry.speciesKoreanName}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <BookOpen className="w-3.5 h-3.5 text-[#6d8911]" />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1">
-                    <span className="text-[13px] font-bold text-[#202320] truncate">
-                      {entry.speciesKoreanName}
-                    </span>
-                    {entry.isProtectedSpecies && (
-                      <span className="text-[11px] shrink-0" aria-label="보호종">
-                        🛡️
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-[#8c948a] truncate">{entry.authorName} 도감</p>
-                </div>
-                <ChevronRight className="w-3.5 h-3.5 text-[#c2c7c0] shrink-0" />
-              </button>
-            ))}
 
             {cluster.memos.map((memo) => (
               <button
@@ -572,31 +543,9 @@ export function recordRecentViewedSpecies(item: Omit<RecentViewedSpeciesItem, 'v
   } catch {}
 }
 
-const REGION_ALIAS_GROUPS: Array<{ triggers: string[]; tokens: string[] }> = [
-  {
-    triggers: ['서울', '서울시', '서울특별시'],
-    tokens: ['서울', '성동', '용산', '송파', '영등포', '강북', '남산', '여의도', '샛강', '올림픽', '몽촌', '북한산', '우이'],
-  },
-  { triggers: ['제주', '제주도'], tokens: ['제주', '서귀포', '곶자왈', '한라산'] },
-  { triggers: ['일본', '도쿄'], tokens: ['일본', '도쿄', '요요기', '시부야', 'tokyo'] },
-  { triggers: ['영국', '런던'], tokens: ['영국', '런던', '큐 왕립', '리치먼드', 'london', 'kew'] },
-  { triggers: ['프랑스', '파리', '알프스'], tokens: ['프랑스', '파리', '뱅센', '샤모니', '알프스', 'paris', 'alps'] },
-  { triggers: ['미국', '뉴욕', '캘리포니아'], tokens: ['미국', '뉴욕', '맨해튼', '센트럴', '캘리포니아', '뮤어', '워싱턴', 'new york'] },
-  { triggers: ['코스타리카', '몬테베르데'], tokens: ['코스타리카', '몬테베르데', '푼타레나스', 'costa rica'] },
-  { triggers: ['호주', '시드니'], tokens: ['호주', '시드니', '뉴사우스웨일스', 'sydney'] },
-  { triggers: ['케냐', '나이로비'], tokens: ['케냐', '나이로비', 'kenya'] },
-  { triggers: ['전세계', '해외', '글로벌'], tokens: ['일본', '영국', '프랑스', '미국', '코스타리카', '호주', '케냐', '서울', '제주', '충북'] },
-];
-
-function matchesRegionOrText(text: string, q: string): boolean {
-  const lower = text.toLowerCase();
-  if (lower.includes(q)) return true;
-  return REGION_ALIAS_GROUPS.some(
-    (group) =>
-      group.triggers.some((t) => q === t || q.includes(t)) &&
-      group.tokens.some((tok) => lower.includes(tok))
-  );
-}
+/* ============================================================================
+   스마트 검색 로직은 ../utils/mapSearchSmart.ts 공용 유틸 사용
+   ============================================================================ */
 
 interface MapSearchPlacesModalProps {
   isOpen: boolean;
@@ -606,9 +555,8 @@ interface MapSearchPlacesModalProps {
   onApplySearchToMap?: (q: string) => void;
   memos: CommunityMemo[];
   specimens: Specimen[];
-  publicSpecimens?: PublicSpecimenEntry[];
-  blockedUserIds?: string[];
   userCenter: { lat: number; lng: number };
+  userStats?: UserStats;
   bookmarkedPlaceIds: string[];
   onToggleBookmarkPlace: (placeId: string) => void;
   onSelectHotspot: (hotspot: BioBlitzCenter) => void;
@@ -616,7 +564,6 @@ interface MapSearchPlacesModalProps {
   onOpenPlaceDetail: (hotspot: BioBlitzCenter) => void;
   onSelectMemo: (memo: CommunityMemo) => void;
   onSelectSpecimen: (specimen: Specimen) => void;
-  onSelectPublicSpecimen?: (entry: PublicSpecimenEntry) => void;
 }
 
 export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
@@ -627,9 +574,8 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
   onApplySearchToMap,
   memos,
   specimens,
-  publicSpecimens = [],
-  blockedUserIds = [],
   userCenter,
+  userStats,
   bookmarkedPlaceIds,
   onToggleBookmarkPlace,
   onSelectHotspot,
@@ -637,11 +583,7 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
   onOpenPlaceDetail,
   onSelectMemo,
   onSelectSpecimen,
-  onSelectPublicSpecimen,
 }) => {
-  const [localTab, setLocalTab] = useState<'all' | 'places' | 'creatures'>('all');
-  const [placesExpanded, setPlacesExpanded] = useState(false);
-  const [creaturesExpanded, setCreaturesExpanded] = useState(false);
   const [recentSearches, setRecentSearches] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem(RECENT_SEARCHES_KEY);
@@ -659,10 +601,21 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
     }
   });
 
+  const [includeOverseas, setIncludeOverseas] = useState(false);
+  const [globalPlaceHits, setGlobalPlaceHits] = useState<BioBlitzCenter[]>([]);
+  const [isSearchingGlobal, setIsSearchingGlobal] = useState(false);
+  const [majorRegionFilter, setMajorRegionFilter] = useState<'local' | 'all' | 'KR' | 'JP' | 'EU' | 'US' | 'OTHER'>('local');
+
+  const unitSystem = userStats?.unitSystem || 'metric';
+  const regionContext = useMemo(
+    () => detectRegionContext(userCenter.lat, userCenter.lng),
+    [userCenter.lat, userCenter.lng]
+  );
+
   useEffect(() => {
     if (!isOpen) return;
-    setPlacesExpanded(false);
-    setCreaturesExpanded(false);
+    setIncludeOverseas(false);
+    setMajorRegionFilter('local');
     try {
       const rawS = localStorage.getItem(RECENT_SEARCHES_KEY);
       if (rawS) setRecentSearches(JSON.parse(rawS));
@@ -674,9 +627,11 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
   const q = searchQuery.trim().toLowerCase();
 
   useEffect(() => {
-    setPlacesExpanded(false);
-    setCreaturesExpanded(false);
-  }, [q, localTab]);
+    setIncludeOverseas(false);
+  }, [q]);
+
+  const explicitOverseas = useMemo(() => isExplicitOverseasQuery(q), [q]);
+  const allowOverseas = includeOverseas || explicitOverseas || !regionContext.isKorea;
 
   const saveRecentSearch = (term: string) => {
     const clean = term.trim();
@@ -722,12 +677,16 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
     memos.forEach((m) => {
       if (!m.placeName || m.isProtectedSpecies) return;
       if (!map.has(m.placeName)) {
+        const reg = detectRegionContext(m.lat, m.lng);
         map.set(m.placeName, {
           id: `memo-place-${m.id}`,
           name: m.placeName,
           habitatType: '탐사 관찰지',
           lat: m.lat,
           lng: m.lng,
+          country: reg.isKorea ? 'KR' : 'INTL',
+          countryCode: reg.countryCode,
+          countryLabel: reg.countryLabel,
           description: '탐험가들이 함께 방문하여 생태 관찰 기록을 남기는 공개 탐사 장소입니다.',
         });
       }
@@ -735,30 +694,83 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
     return Array.from(map.values());
   }, [memos]);
 
-  const matchingPlaces = useMemo(() => {
-    const list = !q
-      ? allPlaces
-      : allPlaces.filter((h) =>
-          matchesRegionOrText(`${h.name} ${h.description} ${h.habitatType}`, q)
-        );
-    return list.map((place) => {
-      const count = memos.filter(
-        (m) =>
-          !m.isProtectedSpecies &&
-          (m.placeName === place.name ||
-            m.placeName.includes(place.name.split(' ')[0]) ||
-            haversineKm(place.lat, place.lng, m.lat, m.lng) <= 1.5)
-      ).length;
-      const distKm = haversineKm(userCenter.lat, userCenter.lng, place.lat, place.lng);
-      return { place, count, distKm };
-    });
-  }, [q, allPlaces, memos, userCenter]);
+  const searchIntent = useMemo(() => classifySearchIntent(q, allPlaces), [q, allPlaces]);
 
-  const matchingMemos = useMemo(() => {
-    if (!q) return memos.slice(0, 12);
+  // Global Nominatim geocoding search fallback for any city/park worldwide
+  useEffect(() => {
+    if (!isOpen || q.length < 2) {
+      setGlobalPlaceHits([]);
+      setIsSearchingGlobal(false);
+      return;
+    }
+    let cancelled = false;
+    setIsSearchingGlobal(true);
+    const timer = window.setTimeout(async () => {
+      const hits = await searchGlobalPlacesNominatim(searchQuery.trim(), userStats?.language || 'ko');
+      if (!cancelled) {
+        setGlobalPlaceHits(hits);
+        setIsSearchingGlobal(false);
+      }
+    }, 320);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isOpen, q, searchQuery, userStats?.language]);
+
+  const rankedMajorPlaces = useMemo(
+    () => rankMajorPlacesForRegion(allPlaces, memos, specimens, userCenter.lat, userCenter.lng),
+    [allPlaces, memos, specimens, userCenter.lat, userCenter.lng]
+  );
+
+  const displayedMajorPlaces = useMemo(() => {
+    if (majorRegionFilter === 'local') {
+      const localHits = rankedMajorPlaces.filter((item) => item.isSameRegion);
+      return localHits.length > 0 ? localHits : rankedMajorPlaces;
+    }
+    if (majorRegionFilter === 'all') {
+      return rankedMajorPlaces;
+    }
+    return rankedMajorPlaces.filter(({ place }) => {
+      const cc = place.countryCode || detectRegionContext(place.lat, place.lng).countryCode;
+      if (majorRegionFilter === 'KR') return cc === 'KR';
+      if (majorRegionFilter === 'JP') return cc === 'JP';
+      if (majorRegionFilter === 'EU') return cc === 'GB' || cc === 'FR' || cc === 'EU';
+      if (majorRegionFilter === 'US') return cc === 'US';
+      return cc !== 'KR' && cc !== 'JP' && cc !== 'GB' && cc !== 'FR' && cc !== 'EU' && cc !== 'US';
+    });
+  }, [rankedMajorPlaces, majorRegionFilter]);
+
+  const localMatchingPlaces = useMemo(() => {
+    if (!q || searchIntent !== 'place') return [];
+    const list = allPlaces
+      .filter((h) => allowOverseas || isPlaceInKorea(h))
+      .filter((h) => matchesRegionOrText(`${h.name} ${h.description} ${h.habitatType} ${h.countryLabel || ''}`, q));
+    return list
+      .map((place) => {
+        const count = memos.filter(
+          (m) =>
+            !m.isProtectedSpecies &&
+            (m.placeName === place.name ||
+              m.placeName.includes(place.name.split(' ')[0]) ||
+              haversineKm(place.lat, place.lng, m.lat, m.lng) <= 2.5)
+        ).length;
+        const distKm = haversineKm(userCenter.lat, userCenter.lng, place.lat, place.lng);
+        return { place, count, distKm };
+      })
+      .sort((a, b) => a.distKm - b.distKm);
+  }, [q, searchIntent, allPlaces, allowOverseas, memos, userCenter]);
+
+  const collectedSpecimens = useMemo(
+    () => specimens.filter((s) => s.isCollected && !s.isPending && !s.isDeleted),
+    [specimens]
+  );
+
+  const rawMatchedMemos = useMemo(() => {
+    if (!q) return [];
     return memos.filter((m) =>
       matchesRegionOrText(
-        `${m.speciesKoreanName} ${m.speciesScientificName} ${m.regionLabel} ${
+        `${m.speciesKoreanName} ${m.speciesScientificName} ${getSpeciesTaxonomyCategoryLabel(m.category)} ${m.regionLabel} ${
           m.isProtectedSpecies ? '' : m.placeName
         } ${m.memoText} ${m.authorName}`,
         q
@@ -766,57 +778,131 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
     );
   }, [memos, q]);
 
-  const matchingSpecimens = useMemo(() => {
-    const collected = specimens.filter((s) => s.isCollected && !s.isPending && !s.isDeleted);
-    if (!q) return collected.slice(0, 12);
-    return collected.filter((s) =>
+  const rawMatchedSpecimens = useMemo(() => {
+    if (!q) return [];
+    return collectedSpecimens.filter((s) =>
       matchesRegionOrText(
-        `${s.koreanName} ${s.scientificName} ${s.locationCoord?.city || ''} ${
+        `${s.koreanName} ${s.scientificName} ${getSpeciesTaxonomyCategoryLabel(s.category)} ${s.habitatType || ''} ${s.wikiSummary || ''} ${s.locationCoord?.city || ''} ${
           s.locationCoord?.district || ''
         } ${s.locationCoord?.name || ''}`,
         q
       )
     );
-  }, [specimens, q]);
+  }, [collectedSpecimens, q]);
 
-  const matchingPublicSpecimens = useMemo(() => {
-    const visible = publicSpecimens.filter((e) => !blockedUserIds.includes(e.authorId));
-    if (!q) return [];
-    return visible.filter((e) =>
-      matchesRegionOrText(
-        `${e.speciesKoreanName} ${e.speciesScientificName} ${e.authorName} ${e.regionLabel} ${e.habitatType}`,
-        q
-      )
-    );
-  }, [publicSpecimens, blockedUserIds, q]);
+  const isSpecimenDomestic = (sp: Specimen): boolean => {
+    const locTxt = `${sp.locationCoord?.country || ''} ${sp.locationCoord?.city || ''} ${sp.locationCoord?.name || ''}`.toLowerCase();
+    if (
+      locTxt.includes('일본') ||
+      locTxt.includes('영국') ||
+      locTxt.includes('프랑스') ||
+      locTxt.includes('미국') ||
+      locTxt.includes('호주') ||
+      locTxt.includes('케냐') ||
+      locTxt.includes('코스타리카')
+    ) {
+      return false;
+    }
+    if (typeof sp.locationCoord?.lat === 'number' && typeof sp.locationCoord?.lng === 'number') {
+      return isKoreaCoord(sp.locationCoord.lat, sp.locationCoord.lng);
+    }
+    return true;
+  };
+
+  const hiddenOverseasCount = useMemo(() => {
+    if (!q || allowOverseas) return 0;
+    const overseasPlaces =
+      searchIntent === 'place'
+        ? allPlaces.filter(
+            (h) => !isPlaceInKorea(h) && matchesRegionOrText(`${h.name} ${h.description} ${h.habitatType}`, q)
+          ).length
+        : 0;
+    const overseasMemos = rawMatchedMemos.filter((m) => !isMemoInKorea(m)).length;
+    const overseasSpecimens = rawMatchedSpecimens.filter((s) => !isSpecimenDomestic(s)).length;
+    return overseasPlaces + overseasMemos + overseasSpecimens;
+  }, [q, allowOverseas, searchIntent, allPlaces, rawMatchedMemos, rawMatchedSpecimens]);
 
   type CreatureResult =
-    | { kind: 'memo'; key: string; memo: CommunityMemo }
-    | { kind: 'specimen'; key: string; specimen: Specimen }
-    | { kind: 'public_specimen'; key: string; entry: PublicSpecimenEntry };
+    | { kind: 'memo'; key: string; memo: CommunityMemo; score: number; nameHit: boolean }
+    | { kind: 'specimen'; key: string; specimen: Specimen; score: number; nameHit: boolean };
 
   const combinedCreatureResults: CreatureResult[] = useMemo(() => {
+    const filteredMemos = allowOverseas
+      ? rawMatchedMemos
+      : rawMatchedMemos.filter((m) => isMemoInKorea(m));
+    const filteredSpecimens = allowOverseas
+      ? rawMatchedSpecimens
+      : rawMatchedSpecimens.filter((s) => isSpecimenDomestic(s));
+
     const list: CreatureResult[] = [];
-    matchingMemos.forEach((memo) => list.push({ kind: 'memo', key: `m-${memo.id}`, memo }));
-    matchingSpecimens.forEach((specimen) =>
-      list.push({ kind: 'specimen', key: `s-${specimen.id}`, specimen })
-    );
-    matchingPublicSpecimens.forEach((entry) =>
-      list.push({ kind: 'public_specimen', key: `p-${entry.id}`, entry })
-    );
+    filteredSpecimens.forEach((specimen) => {
+      const nameHit = specimen.koreanName.toLowerCase().includes(q);
+      list.push({
+        kind: 'specimen',
+        key: `s-${specimen.id}`,
+        specimen,
+        score: getSpecimenBestScore(specimen),
+        nameHit,
+      });
+    });
+    filteredMemos.forEach((memo) => {
+      const nameHit = memo.speciesKoreanName.toLowerCase().includes(q);
+      list.push({
+        kind: 'memo',
+        key: `m-${memo.id}`,
+        memo,
+        score: getMemoScore(memo, collectedSpecimens),
+        nameHit,
+      });
+    });
+
+    list.sort((a, b) => {
+      if (searchIntent === 'species' && a.nameHit !== b.nameHit) {
+        return a.nameHit ? -1 : 1;
+      }
+      if (b.score !== a.score) return b.score - a.score;
+      return a.kind === 'specimen' ? -1 : 1;
+    });
     return list;
-  }, [matchingMemos, matchingSpecimens, matchingPublicSpecimens]);
+  }, [allowOverseas, rawMatchedMemos, rawMatchedSpecimens, collectedSpecimens, q, searchIntent]);
+
+  // Merge Nominatim global results when place intent OR no local creature/place hits found
+  const matchingPlaces = useMemo(() => {
+    if (!q) return [];
+    const showGlobal = searchIntent === 'place' || (localMatchingPlaces.length === 0 && combinedCreatureResults.length === 0);
+    if (!showGlobal) return localMatchingPlaces;
+
+    const merged = [...localMatchingPlaces];
+    globalPlaceHits.forEach((hit) => {
+      const alreadyClose = merged.some(
+        (m) =>
+          m.place.name.toLowerCase() === hit.name.toLowerCase() ||
+          haversineKm(m.place.lat, m.place.lng, hit.lat, hit.lng) <= 2.0
+      );
+      if (!alreadyClose) {
+        const distKm = haversineKm(userCenter.lat, userCenter.lng, hit.lat, hit.lng);
+        const count = memos.filter(
+          (m) => !m.isProtectedSpecies && haversineKm(hit.lat, hit.lng, m.lat, m.lng) <= 3.0
+        ).length;
+        merged.push({ place: hit, count, distKm });
+      }
+    });
+    return merged;
+  }, [q, searchIntent, localMatchingPlaces, combinedCreatureResults.length, globalPlaceHits, userCenter, memos]);
 
   if (!isOpen) return null;
 
   const totalResultsCount = matchingPlaces.length + combinedCreatureResults.length;
-  const visiblePlacesInAll = matchingPlaces.slice(0, 6);
 
   const handleApplyTermToMap = (term: string) => {
     const clean = term.trim();
     if (!clean) return;
     saveRecentSearch(clean);
     onSearchChange(clean);
+    if (combinedCreatureResults.length === 0 && matchingPlaces.length > 0 && localMatchingPlaces.length === 0) {
+      handleJumpToPlace(matchingPlaces[0].place);
+      return;
+    }
     onApplySearchToMap?.(clean);
     onClose();
   };
@@ -851,12 +937,6 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
     onClose();
   };
 
-  const handleOpenPublicSpecimenResult = (entry: PublicSpecimenEntry) => {
-    if (searchQuery.trim()) saveRecentSearch(searchQuery);
-    onSelectPublicSpecimen?.(entry);
-    onClose();
-  };
-
   const handleOpenRecentViewed = (item: RecentViewedSpeciesItem) => {
     if (item.kind === 'memo') {
       const matchedMemo = memos.find((m) => m.id === item.id);
@@ -885,54 +965,6 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
     onClose();
   };
 
-  const renderPlaceRow = (
-    { place, count, distKm }: { place: BioBlitzCenter; count: number; distKm: number },
-    variant: 'card' | 'list' = 'card'
-  ) => {
-    const isBookmarked = bookmarkedPlaceIds.includes(place.id);
-    return (
-      <div
-        key={place.id}
-        className={
-          variant === 'list'
-            ? 'w-full px-3.5 py-3 bg-white hover:bg-[#fafbfa] flex items-center justify-between gap-2.5 transition-colors'
-            : 'w-full p-3.5 rounded-[20px] bg-white border border-[#e6e9e5] hover:border-[#d2d7d1] flex items-center justify-between gap-2 transition-colors'
-        }
-      >
-        <button
-          type="button"
-          onClick={() => handleJumpToPlace(place)}
-          className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer min-h-[44px]"
-        >
-          <div className="w-9 h-9 rounded-full bg-[#f4f5f4] text-[#202320] flex items-center justify-center shrink-0">
-            <MapPin className="w-4 h-4" />
-          </div>
-          <div className="min-w-0">
-            <div className="text-[15px] font-bold text-[#202320] truncate">{place.name}</div>
-            <div className="text-xs text-[#8c948a] mt-0.5 tabular-nums truncate">
-              기록 {count}개 · {formatDistanceLabel(distKm)}
-            </div>
-          </div>
-        </button>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleBookmarkPlace(place.id);
-          }}
-          aria-label={isBookmarked ? '장소 즐겨찾기 해제' : '장소 즐겨찾기 추가'}
-          className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-            isBookmarked
-              ? 'bg-[#202320] text-white'
-              : 'bg-[#f4f5f4] text-[#8c948a] hover:text-[#202320]'
-          }`}
-        >
-          <Bookmark className={`w-4 h-4 ${isBookmarked ? 'fill-current' : ''}`} />
-        </button>
-      </div>
-    );
-  };
-
   const renderCreatureRow = (entry: CreatureResult) => {
     if (entry.kind === 'memo') {
       const memo = entry.memo;
@@ -948,10 +980,10 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
               src={memo.photoUrl}
               alt={memo.speciesKoreanName}
               referrerPolicy="no-referrer"
-              className="w-11 h-11 rounded-xl object-cover shrink-0 bg-[#f4f5f4]"
+              className="w-12 aspect-square rounded-xl object-cover shrink-0 bg-[#f4f5f4]"
             />
           ) : (
-            <div className="w-11 h-11 rounded-xl bg-[#f4f5f4] flex items-center justify-center shrink-0">
+            <div className="w-12 aspect-square rounded-xl bg-[#f4f5f4] flex items-center justify-center shrink-0">
               <Camera className="w-4 h-4 text-[#8c948a]" />
             </div>
           )}
@@ -969,47 +1001,10 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
               탐험 메모 · {memo.authorName} · {memo.isProtectedSpecies ? memo.regionLabel : memo.placeName}
             </div>
           </div>
-          <ChevronRight className="w-4 h-4 text-[#b8beb6] shrink-0" />
-        </button>
-      );
-    }
-
-    if (entry.kind === 'public_specimen') {
-      const pub = entry.entry;
-      return (
-        <button
-          key={entry.key}
-          type="button"
-          onClick={() => handleOpenPublicSpecimenResult(pub)}
-          className="w-full px-3.5 py-3 bg-white hover:bg-[#fafbfa] flex items-center gap-3 text-left cursor-pointer min-h-[64px] transition-colors"
-        >
-          {pub.photoUrl ? (
-            <img
-              src={pub.photoUrl}
-              alt={pub.speciesKoreanName}
-              referrerPolicy="no-referrer"
-              className="w-11 h-11 rounded-xl object-cover shrink-0 bg-[#f4f5f4]"
-            />
-          ) : (
-            <div className="w-11 h-11 rounded-xl bg-[#f4fbdd] flex items-center justify-center shrink-0">
-              <Camera className="w-4 h-4 text-[#6d8911]" />
-            </div>
-          )}
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[15px] font-bold text-[#202320] truncate">
-                {pub.speciesKoreanName}
-              </span>
-              {pub.isProtectedSpecies && (
-                <span className="text-[11px] font-semibold text-[#6d8911] shrink-0">🛡️ 보호종</span>
-              )}
-            </div>
-            <p className="text-xs text-[#626961] truncate mt-0.5">{pub.fieldNote}</p>
-            <div className="text-[11px] text-[#8c948a] mt-0.5 truncate">
-              {pub.authorName} · {pub.regionLabel}
-            </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="text-[11px] font-bold text-[#527012] tabular-nums">{entry.score}점</span>
+            <ChevronRight className="w-4 h-4 text-[#b8beb6]" />
           </div>
-          <ChevronRight className="w-4 h-4 text-[#b8beb6] shrink-0" />
         </button>
       );
     }
@@ -1032,10 +1027,10 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
             src={thumb}
             alt={sp.koreanName}
             referrerPolicy="no-referrer"
-            className="w-11 h-11 rounded-xl object-cover shrink-0 bg-[#f4f5f4]"
+            className="w-12 aspect-square rounded-xl object-cover shrink-0 bg-[#f4f5f4]"
           />
         ) : (
-          <div className="w-11 h-11 rounded-xl bg-[#f4f5f4] flex items-center justify-center shrink-0">
+          <div className="w-12 aspect-square rounded-xl bg-[#f4f5f4] flex items-center justify-center shrink-0">
             <Camera className="w-4 h-4 text-[#8c948a]" />
           </div>
         )}
@@ -1050,13 +1045,20 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
             {sp.observations?.[0]?.memo || sp.wikiSummary || sp.habitatType}
           </p>
           <div className="text-[11px] text-[#8c948a] truncate mt-0.5">
-            내 기록 · {spPlaceLabel}
+            내 도감 · {spPlaceLabel}
           </div>
         </div>
-        <ChevronRight className="w-4 h-4 text-[#b8beb6] shrink-0" />
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span className="text-[11px] font-bold text-[#202320] tabular-nums">{entry.score}점</span>
+          <ChevronRight className="w-4 h-4 text-[#b8beb6]" />
+        </div>
       </button>
     );
   };
+
+  const defaultQuickTerms = regionContext.isKorea
+    ? ['서울', '대전', '제주', '물총새', '원앙']
+    : ['교토', '런던', '파리', '뉴욕', '물총새'];
 
   return (
     <AnimatePresence>
@@ -1073,7 +1075,7 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="w-10 h-10 rounded-full bg-white border border-[#e6e9e5] flex items-center justify-center text-[#202320] shrink-0 cursor-pointer shadow-2xs"
+                className="w-11 h-11 rounded-full bg-white border border-[#e6e9e5] flex items-center justify-center text-[#202320] shrink-0 cursor-pointer shadow-2xs"
                 aria-label="뒤로"
               >
                 <ChevronLeft className="w-5 h-5" />
@@ -1092,7 +1094,7 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
                   type="text"
                   value={searchQuery}
                   onChange={(e) => onSearchChange(e.target.value)}
-                  placeholder="전세계 지역, 서울, 도쿄, 생물 이름 검색"
+                  placeholder="전 세계 지역·공원이나 생물 이름 검색"
                   className="w-full h-11 pl-10 pr-9 rounded-2xl bg-[#f4f5f4] text-[14px] text-[#202320] placeholder:text-[#8c948a] focus:outline-none focus:ring-2 focus:ring-black/15"
                   autoFocus
                 />
@@ -1109,53 +1111,26 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
               </form>
             </div>
 
-            {/* 검색어 입력 시: 지도에서 전체 보기 + 분할 탭 */}
-            {q && (
-              <div className="space-y-2">
-                {onApplySearchToMap && (
-                  <button
-                    type="button"
-                    onClick={() => handleApplyTermToMap(searchQuery)}
-                    className="w-full h-10 px-3.5 rounded-xl bg-[#202320] hover:bg-black text-white text-[13px] font-bold flex items-center justify-between cursor-pointer active:scale-[0.99] transition-all"
-                  >
-                    <span className="flex items-center gap-2 truncate">
-                      <MapPin className="w-4 h-4 text-[#c4eb43] shrink-0" />
-                      <span className="truncate">‘{searchQuery.trim()}’ 지도에 결과 띄우기</span>
-                    </span>
-                    <span className="text-[11px] text-white/75 shrink-0 tabular-nums">
-                      {totalResultsCount}건
-                    </span>
-                  </button>
-                )}
-
-                <div className="flex items-center gap-1.5 bg-[#f4f5f4] p-1 rounded-2xl">
-                  {[
-                    { id: 'all' as const, label: `전체 ${totalResultsCount}` },
-                    { id: 'places' as const, label: `장소 ${matchingPlaces.length}` },
-                    { id: 'creatures' as const, label: `생물·기록 ${combinedCreatureResults.length}` },
-                  ].map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setLocalTab(tab.id)}
-                      className={`flex-1 py-1.5 rounded-xl text-xs transition-colors cursor-pointer tabular-nums ${
-                        localTab === tab.id
-                          ? 'bg-white text-[#202320] font-bold shadow-2xs'
-                          : 'text-[#8c948a] font-semibold hover:text-[#202320]'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
+            {q && onApplySearchToMap && (
+              <button
+                type="button"
+                onClick={() => handleApplyTermToMap(searchQuery)}
+                className="w-full h-10 px-3.5 rounded-xl bg-[#202320] hover:bg-black text-white text-[13px] font-bold flex items-center justify-between cursor-pointer active:scale-[0.99] transition-all"
+              >
+                <span className="flex items-center gap-2 truncate">
+                  <MapPin className="w-4 h-4 text-[#c4eb43] shrink-0" />
+                  <span className="truncate">‘{searchQuery.trim()}’ 지도로 바로 보기</span>
+                </span>
+                <span className="text-[11px] text-white/75 shrink-0 tabular-nums">
+                  {totalResultsCount}건
+                </span>
+              </button>
             )}
           </div>
 
           {/* Body */}
           <div className="p-4 overflow-y-auto space-y-5 flex-1 scrollbar-none">
             {!q ? (
-              /* 검색어 입력 전: 최근 검색어 / 추천 지역 -> 최근 본 생물 -> 탐험맵 주요 장소 */
               <>
                 {/* 1. 최근 검색어 */}
                 <div className="space-y-2.5">
@@ -1176,7 +1151,7 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
                   </div>
 
                   <div className="flex flex-wrap gap-1.5">
-                    {(recentSearches.length > 0 ? recentSearches : ['전세계', '서울', '도쿄', '런던', '뉴욕', '원앙']).map(
+                    {(recentSearches.length > 0 ? recentSearches : defaultQuickTerms).map(
                       (term) => {
                         const isSaved = recentSearches.includes(term);
                         return (
@@ -1208,7 +1183,7 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
                   </div>
                 </div>
 
-                {/* 2. 최근 본 생물 */}
+                {/* 2. 최근 본 생물 (1:1 비율) */}
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
                     <h4 className="text-[13px] font-bold text-[#202320]">최근 본 생물</h4>
@@ -1228,71 +1203,142 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
                       탐험맵에서 핀을 누르면 여기에 최근 본 생물이 모여요.
                     </p>
                   ) : (
-                    <div className="flex items-center gap-2.5 overflow-x-auto pb-1 scrollbar-none">
+                    <HorizontalScrollStrip className="flex items-center gap-2.5 pb-1">
                       {recentSpecies.map((item) => (
                         <button
                           key={`${item.kind}-${item.id}`}
                           type="button"
                           onClick={() => handleOpenRecentViewed(item)}
-                          className="w-[132px] shrink-0 p-2.5 rounded-[18px] bg-white border border-[#e6e9e5] hover:border-[#d2d7d1] text-left space-y-2 cursor-pointer transition-colors"
+                          className="w-[118px] shrink-0 text-left space-y-1.5 cursor-pointer group"
                         >
-                          <div className="w-full h-20 rounded-xl overflow-hidden bg-[#f4f5f4] flex items-center justify-center">
+                          <div className="w-full aspect-square rounded-2xl overflow-hidden bg-[#f4f5f4] flex items-center justify-center">
                             {item.photoUrl ? (
                               <img
                                 src={item.photoUrl}
                                 alt={item.name}
                                 referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover"
+                                className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform"
                               />
                             ) : (
                               <Camera className="w-5 h-5 text-[#8c948a]" />
                             )}
                           </div>
-                          <div>
-                            <div className="text-[13px] font-bold text-[#202320] truncate">
+                          <div className="px-0.5">
+                            <div className="text-[12.5px] font-bold text-[#202320] truncate">
                               {item.name}
                             </div>
-                            <div className="text-[11px] text-[#8c948a] truncate mt-0.5">
+                            <div className="text-[10.5px] text-[#8c948a] truncate">
                               {item.subtitle}
                             </div>
                           </div>
                         </button>
                       ))}
-                    </div>
+                    </HorizontalScrollStrip>
                   )}
                 </div>
 
-                {/* 3. 주변/등록 탐사 장소 미리보기 */}
+                {/* 3. 지역별 주요 장소 · 기록 밀집·생태 거점 */}
                 <div className="space-y-2.5 pt-2 border-t border-[#efefef]">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-[13px] font-bold text-[#202320]">탐험맵 주요 장소</h4>
-                    <span className="text-[11px] text-[#8c948a] tabular-nums">
-                      총 {matchingPlaces.length}곳
-                    </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-[13px] font-bold text-[#202320] truncate">
+                      {majorRegionFilter === 'local'
+                        ? `주요 장소 · ${regionContext.countryLabel}`
+                        : majorRegionFilter === 'all'
+                        ? '전 세계 주요 장소'
+                        : `주요 장소`}
+                    </h4>
+                    <span className="text-[11px] text-[#8c948a] shrink-0">기록 밀집 · 거리순</span>
                   </div>
-                  <div className="space-y-2">
-                    {(placesExpanded ? matchingPlaces : matchingPlaces.slice(0, 4)).map((item) =>
-                      renderPlaceRow(item, 'card')
-                    )}
-                  </div>
-                  {!placesExpanded && matchingPlaces.length > 4 && (
-                    <button
-                      type="button"
-                      onClick={() => setPlacesExpanded(true)}
-                      className="w-full py-2.5 rounded-xl bg-white border border-[#e6e9e5] text-xs font-bold text-[#202320] hover:bg-[#f4f5f4] cursor-pointer"
-                    >
-                      등록된 장소 더보기 ({matchingPlaces.length - 4}곳)
-                    </button>
-                  )}
+
+                  <HorizontalScrollStrip className="flex items-center gap-1.5 pb-0.5">
+                    {(
+                      [
+                        { id: 'local' as const, label: `현재 (${regionContext.countryLabel})` },
+                        { id: 'all' as const, label: '전 세계' },
+                        { id: 'KR' as const, label: '대한민국' },
+                        { id: 'JP' as const, label: '일본' },
+                        { id: 'EU' as const, label: '유럽' },
+                        { id: 'US' as const, label: '북미' },
+                        { id: 'OTHER' as const, label: '기타 지역' },
+                      ]
+                    ).map((tab) => {
+                      const active = majorRegionFilter === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setMajorRegionFilter(tab.id)}
+                          className={`h-8 px-3 rounded-full text-[11.5px] font-semibold shrink-0 transition-colors cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'bg-[#202320] text-white'
+                              : 'bg-[#f4f5f4] text-[#626961] hover:text-[#202320]'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </HorizontalScrollStrip>
+
+                  <HorizontalScrollStrip className="flex items-center gap-2 pb-1">
+                    {displayedMajorPlaces.slice(0, 12).map(({ place, distKm, reasonLabel }) => {
+                      const isBookmarked = bookmarkedPlaceIds.includes(place.id);
+                      return (
+                        <div
+                          key={place.id}
+                          className="shrink-0 max-w-[232px] rounded-2xl bg-white border border-[#e6e9e5] hover:border-[#202320] flex items-center overflow-hidden transition-colors"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleJumpToPlace(place)}
+                            className="min-h-[44px] min-w-0 flex-1 pl-3 pr-2.5 py-2 flex items-center gap-2 text-left cursor-pointer"
+                          >
+                            <MapPin className="w-3.5 h-3.5 text-[#6d8911] shrink-0" />
+                            <div className="min-w-0 flex-1">
+                              <span className="text-[13px] font-bold text-[#202320] block truncate">
+                                {place.name}
+                              </span>
+                              <span className="text-[10.5px] text-[#8c948a] block truncate tabular-nums">
+                                {reasonLabel} · {formatDistanceLabel(distKm, unitSystem)}
+                              </span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onToggleBookmarkPlace(place.id)}
+                            aria-label={isBookmarked ? '장소 즐겨찾기 해제' : '장소 즐겨찾기 추가'}
+                            className={`w-9 h-11 shrink-0 flex items-center justify-center border-l border-[#f0f2ef] cursor-pointer ${
+                              isBookmarked ? 'text-[#6d8911]' : 'text-[#b8beb6] hover:text-[#202320]'
+                            }`}
+                          >
+                            <Bookmark className={`w-3.5 h-3.5 ${isBookmarked ? 'fill-current' : ''}`} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </HorizontalScrollStrip>
                 </div>
               </>
-            ) : localTab === 'all' ? (
-              /* 검색 결과: 전체 탭 (장소 빠른 이동 + 생물·기록) */
-              totalResultsCount === 0 ? (
-                <div className="text-center py-12 space-y-2.5">
-                  <p className="text-[13px] font-medium text-[#626961]">
-                    &lsquo;{searchQuery.trim()}&rsquo;에 해당하는 장소나 기록이 없어요.
-                  </p>
+            ) : totalResultsCount === 0 ? (
+              <div className="text-center py-12 space-y-3">
+                <div className="flex items-center justify-center gap-2 text-[13px] font-medium text-[#626961]">
+                  {isSearchingGlobal && <Loader2 className="w-4 h-4 animate-spin text-[#6d8911]" />}
+                  <span>
+                    {isSearchingGlobal
+                      ? '전 세계 지역과 생태 기록을 찾고 있어요...'
+                      : `‘${searchQuery.trim()}’에 해당하는 장소나 생물 기록이 없어요.`}
+                  </span>
+                </div>
+                <div className="flex items-center justify-center gap-2 flex-wrap">
+                  {hiddenOverseasCount > 0 && !allowOverseas && (
+                    <button
+                      type="button"
+                      onClick={() => setIncludeOverseas(true)}
+                      className="h-9 px-3.5 rounded-xl bg-[#202320] text-xs font-bold text-white cursor-pointer"
+                    >
+                      해외 기록 {hiddenOverseasCount}건 보기
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onSearchChange('')}
@@ -1301,99 +1347,70 @@ export const MapSearchPlacesModal: React.FC<MapSearchPlacesModalProps> = ({
                     검색어 지우기
                   </button>
                 </div>
-              ) : (
-                <div className="space-y-5">
-                  {matchingPlaces.length > 0 && (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <h4 className="text-xs font-bold text-[#626961] tabular-nums">
-                          장소 {matchingPlaces.length}곳
-                        </h4>
-                        {matchingPlaces.length > 4 && (
-                          <button
-                            type="button"
-                            onClick={() => setLocalTab('places')}
-                            className="text-xs font-semibold text-[#626961] hover:text-[#202320] cursor-pointer"
-                          >
-                            전체 보기
-                          </button>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 overflow-x-auto scrollbar-none pb-0.5">
-                        {visiblePlacesInAll.map(({ place, count, distKm }) => (
-                          <button
-                            key={place.id}
-                            type="button"
-                            onClick={() => handleJumpToPlace(place)}
-                            className="shrink-0 min-h-[44px] px-3.5 py-2 rounded-2xl bg-white border border-[#e6e9e5] hover:border-[#202320] text-left flex items-center gap-2 cursor-pointer transition-colors"
-                          >
-                            <MapPin className="w-3.5 h-3.5 text-[#6d8911] shrink-0" />
-                            <div className="min-w-0">
-                              <span className="text-[13px] font-bold text-[#202320] block whitespace-nowrap">
-                                {place.name}
-                              </span>
-                              <span className="text-[11px] text-[#8c948a] block whitespace-nowrap tabular-nums">
-                                기록 {count}개 · {formatDistanceLabel(distKm)}
-                              </span>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {combinedCreatureResults.length > 0 && (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <h4 className="text-xs font-bold text-[#626961] tabular-nums">
-                          생물·기록 {combinedCreatureResults.length}개
-                        </h4>
-                        {combinedCreatureResults.length > 8 && !creaturesExpanded && (
-                          <button
-                            type="button"
-                            onClick={() => setCreaturesExpanded(true)}
-                            className="text-xs font-semibold text-[#626961] hover:text-[#202320] cursor-pointer"
-                          >
-                            모두 보기
-                          </button>
-                        )}
-                      </div>
-                      <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f0f1f0] overflow-hidden">
-                        {(creaturesExpanded ? combinedCreatureResults : combinedCreatureResults.slice(0, 8)).map(
-                          renderCreatureRow
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )
-            ) : localTab === 'places' ? (
-              /* 분할 탭 1: 장소 */
-              <div className="space-y-2.5">
-                <p className="text-xs font-semibold text-[#626961] tabular-nums">
-                  일치하는 장소 {matchingPlaces.length}곳
-                </p>
-                {matchingPlaces.length === 0 ? (
-                  <p className="text-center py-8 text-xs text-[#8c948a]">일치하는 탐사 장소가 없습니다.</p>
-                ) : (
-                  <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f0f1f0] overflow-hidden">
-                    {matchingPlaces.map((item) => renderPlaceRow(item, 'list'))}
-                  </div>
-                )}
               </div>
             ) : (
-              /* 분할 탭 2: 탐험맵 기록 생명체 */
-              <div className="space-y-2.5">
-                <p className="text-xs font-semibold text-[#626961] tabular-nums">
-                  일치하는 생물·기록 {combinedCreatureResults.length}개
-                </p>
-                {combinedCreatureResults.length === 0 ? (
-                  <p className="text-center py-8 text-xs text-[#8c948a]">
-                    일치하는 생물 또는 탐사 기록이 없습니다.
-                  </p>
-                ) : (
-                  <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f0f1f0] overflow-hidden">
-                    {combinedCreatureResults.map(renderCreatureRow)}
+              <div className="space-y-5">
+                {matchingPlaces.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-bold text-[#626961] tabular-nums">
+                        장소 {matchingPlaces.length}곳
+                      </h4>
+                      {isSearchingGlobal && (
+                        <span className="text-[11px] text-[#8c948a] inline-flex items-center gap-1">
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          글로벌 검색 중
+                        </span>
+                      )}
+                    </div>
+                    <HorizontalScrollStrip className="flex items-center gap-2 pb-0.5">
+                      {matchingPlaces.slice(0, 10).map(({ place, count, distKm }) => (
+                        <button
+                          key={place.id}
+                          type="button"
+                          onClick={() => handleJumpToPlace(place)}
+                          className="shrink-0 min-h-[48px] px-3.5 py-2 rounded-2xl bg-white border border-[#e6e9e5] hover:border-[#202320] text-left flex items-center gap-2.5 cursor-pointer transition-colors max-w-[248px]"
+                        >
+                          <MapPin className="w-4 h-4 text-[#6d8911] shrink-0" />
+                          <div className="min-w-0">
+                            <span className="text-[13.5px] font-bold text-[#202320] block truncate">
+                              {place.name}
+                            </span>
+                            <span className="text-[11px] text-[#8c948a] block truncate tabular-nums">
+                              {place.countryLabel ? `${place.countryLabel} · ` : ''}
+                              {place.habitatType}
+                              {count > 0 ? ` · 기록 ${count}` : ''} · {formatDistanceLabel(distKm, unitSystem)}
+                            </span>
+                          </div>
+                        </button>
+                      ))}
+                    </HorizontalScrollStrip>
+                  </div>
+                )}
+
+                {combinedCreatureResults.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-bold text-[#626961] tabular-nums">
+                        생물·기록 {combinedCreatureResults.length}개
+                      </h4>
+                      <span className="text-[11px] font-medium text-[#8c948a]">도감 점수 높은 순</span>
+                    </div>
+                    <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f0f1f0] overflow-hidden">
+                      {combinedCreatureResults.map(renderCreatureRow)}
+                    </div>
+                  </div>
+                )}
+
+                {hiddenOverseasCount > 0 && !allowOverseas && (
+                  <div className="pt-1 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setIncludeOverseas(true)}
+                      className="text-[12px] font-semibold text-[#626961] hover:text-[#202320] px-3 py-1.5 rounded-full bg-[#f4f5f4] cursor-pointer"
+                    >
+                      해외 기록 {hiddenOverseasCount}건도 함께 보기
+                    </button>
                   </div>
                 )}
               </div>
@@ -1428,6 +1445,7 @@ interface MemoDetailModalProps {
   onDeleteOwnMemo?: (memoId: string) => void;
   hasOwnCollectedSpecimen?: boolean;
   onOpenSpecimenBySpecies?: (speciesName: string, specimenId?: string) => void;
+  onRequireStage2Community?: () => void;
   onShowToast?: (msg: string) => void;
 }
 
@@ -1451,6 +1469,7 @@ export const MemoDetailModal: React.FC<MemoDetailModalProps> = ({
   onDeleteOwnMemo,
   hasOwnCollectedSpecimen = false,
   onOpenSpecimenBySpecies,
+  onRequireStage2Community,
   onShowToast,
 }) => {
   const [commentText, setCommentText] = useState('');
@@ -1497,7 +1516,7 @@ export const MemoDetailModal: React.FC<MemoDetailModalProps> = ({
 
   if (!memo) return null;
 
-  const { under14, showCommunity, showShare } = getUnder14DesignFlags(userAccount);
+  const { under14, communityActive, showShare } = getAppFeatureFlags(userAccount);
   const isOwnMemo = memo.authorId === 'me';
   const isLoggedIn = !!userAccount?.isLoggedIn;
   const safeShareAreaLabel = memo.isProtectedSpecies
@@ -1513,7 +1532,11 @@ export const MemoDetailModal: React.FC<MemoDetailModalProps> = ({
 
   const handleSubmitComment = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!showCommunity) return;
+    if (under14) return;
+    if (!communityActive) {
+      onRequireStage2Community?.();
+      return;
+    }
     if (!isLoggedIn) {
       onOpenLoginModal?.();
       return;
@@ -1586,8 +1609,8 @@ export const MemoDetailModal: React.FC<MemoDetailModalProps> = ({
     setIsExportingShareCard(true);
     try {
       const canvas = document.createElement('canvas');
-      canvas.width = 960;
-      canvas.height = 1200;
+      canvas.width = 1080;
+      canvas.height = 1080;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
@@ -1662,7 +1685,7 @@ export const MemoDetailModal: React.FC<MemoDetailModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="w-10 h-10 rounded-full bg-white border border-[#efefef] shadow-2xs hover:bg-[#f4f5f4] flex items-center justify-center text-[#202320] cursor-pointer"
+              className="w-11 h-11 rounded-full bg-white border border-[#efefef] shadow-2xs hover:bg-[#f4f5f4] flex items-center justify-center text-[#202320] cursor-pointer shrink-0"
               aria-label="뒤로"
             >
               <ChevronLeft className="w-5 h-5" />
@@ -1675,7 +1698,7 @@ export const MemoDetailModal: React.FC<MemoDetailModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsShareSheetOpen(true)}
-                  className="w-10 h-10 rounded-full bg-white border border-[#efefef] shadow-2xs hover:bg-[#f4f5f4] flex items-center justify-center text-[#202320] cursor-pointer"
+                  className="w-11 h-11 rounded-full bg-white border border-[#efefef] shadow-2xs hover:bg-[#f4f5f4] flex items-center justify-center text-[#202320] cursor-pointer"
                   aria-label="탐험 메모 공유"
                 >
                   <Share2 className="w-4 h-4" />
@@ -1684,7 +1707,7 @@ export const MemoDetailModal: React.FC<MemoDetailModalProps> = ({
               <button
                 type="button"
                 onClick={() => setIsMenuOpen(!isMenuOpen)}
-                className="w-10 h-10 rounded-full bg-white border border-[#efefef] shadow-2xs hover:bg-[#f4f5f4] flex items-center justify-center text-[#202320] cursor-pointer"
+                className="w-11 h-11 rounded-full bg-white border border-[#efefef] shadow-2xs hover:bg-[#f4f5f4] flex items-center justify-center text-[#202320] cursor-pointer"
                 aria-label="더보기"
               >
                 <MoreHorizontal className="w-4 h-4" />
@@ -1804,8 +1827,8 @@ export const MemoDetailModal: React.FC<MemoDetailModalProps> = ({
               </div>
             )}
 
-            {/* 4:3 Photo */}
-            <div className="relative bg-[#f4f5f4] aspect-[4/3] w-full overflow-hidden">
+            {/* 1:1 Square Photo */}
+            <div className="relative bg-[#f4f5f4] aspect-square w-full overflow-hidden">
               {memo.photoUrl ? (
                 <img
                   src={memo.photoUrl}
@@ -1829,37 +1852,56 @@ export const MemoDetailModal: React.FC<MemoDetailModalProps> = ({
             </div>
 
             <div className="p-4 space-y-5">
-              {/* Species Title + Grade Hex */}
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h4 className="text-[22px] font-bold text-[#202320] leading-tight">
-                      {memo.speciesKoreanName}
-                    </h4>
-                    <span className="w-6 h-6 rounded-md bg-gradient-to-br from-[#52b8ff] to-[#2563eb] text-white text-[11px] font-black flex items-center justify-center shadow-2xs shrink-0">
-                      S
-                    </span>
-                    {memo.isProtectedSpecies && (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#f4fbdd] text-[#6d8911] border border-[#c4eb43]">
-                        보호종
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-[#8c948a] mt-1">
-                    <span className="italic">{memo.speciesScientificName}</span> ·{' '}
+              {/* Species Title + Clean Typographic Kicker + Direct Encyclopedia CTA */}
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap text-[11.5px] leading-none">
+                  <span className="font-bold text-[#202320]">
                     {getSpeciesTaxonomyCategoryLabel(memo.category)}
-                  </p>
+                  </span>
+                  {isOwnMemo && (
+                    <>
+                      <span className="text-[#c8cdc6]" aria-hidden="true">·</span>
+                      <span className="font-bold text-[#527012]">내 글</span>
+                    </>
+                  )}
+                  {memo.visibility === 'private' && (
+                    <>
+                      <span className="text-[#c8cdc6]" aria-hidden="true">·</span>
+                      <span className="font-semibold text-[#626961]">🔒 나만 보기</span>
+                    </>
+                  )}
+                  {memo.isProtectedSpecies && (
+                    <>
+                      <span className="text-[#c8cdc6]" aria-hidden="true">·</span>
+                      <span className="font-semibold text-[#527012]">🛡️ 보호종</span>
+                    </>
+                  )}
                 </div>
 
-                {hasOwnCollectedSpecimen && onOpenSpecimenBySpecies && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenSpecimenBySpecies(memo.speciesKoreanName, memo.specimenId)}
-                    className="px-3 py-1.5 rounded-xl bg-[#f4f5f4] hover:bg-[#e6e9e5] text-[#202320] text-xs font-bold cursor-pointer shrink-0"
-                  >
-                    내 도감
-                  </button>
-                )}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start gap-2">
+                      <h4 className="text-[21px] font-extrabold text-[#202320] leading-snug break-keep min-w-0 flex-1">
+                        {memo.speciesKoreanName}
+                      </h4>
+                      <span className="w-6 h-6 rounded-md bg-gradient-to-br from-[#52b8ff] to-[#2563eb] text-white text-[11px] font-black flex items-center justify-center shadow-2xs shrink-0 mt-0.5">
+                        S
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#8c948a] mt-1 italic">{memo.speciesScientificName}</p>
+                  </div>
+
+                  {onOpenSpecimenBySpecies && hasOwnCollectedSpecimen && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenSpecimenBySpecies(memo.speciesKoreanName, memo.specimenId)}
+                      className="h-9 px-3 rounded-xl bg-[#202320] hover:bg-black text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 text-[#c4eb43]" />
+                      <span>내 도감</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Author Card (62) */}
@@ -1927,13 +1969,18 @@ export const MemoDetailModal: React.FC<MemoDetailModalProps> = ({
                         </div>
                       </div>
                       <div className="min-w-0 flex-1">
-                        <h5 className="text-[14px] font-bold text-[#202320] truncate">
-                          {isProtectedHidden ? `🛡️ ${memo.regionLabel}` : memo.placeName}
-                        </h5>
+                        <div className="flex items-center gap-1">
+                          <h5 className="text-[14px] font-bold text-[#202320] truncate">
+                            {isProtectedHidden ? `🛡️ ${memo.regionLabel}` : memo.placeName}
+                          </h5>
+                          {!isProtectedHidden && onOpenPlaceDetail && (
+                            <ChevronRight className="w-3.5 h-3.5 text-[#8c948a] shrink-0" />
+                          )}
+                        </div>
                         <p className="text-xs text-[#8c948a] mt-0.5 truncate">
                           {isProtectedHidden
                             ? '보호종 서식지 보호 · 반경 약 2km 일대만 표시돼요'
-                            : `${memo.regionLabel} · 반경 300m 대략 위치`}
+                            : `${memo.regionLabel} · 지도에서 보기`}
                         </p>
                       </div>
                     </button>
@@ -1960,7 +2007,11 @@ export const MemoDetailModal: React.FC<MemoDetailModalProps> = ({
                 <h5 className="text-xs font-bold text-[#8c948a]">탐험가 댓글 {memo.comments.length}</h5>
                 {memo.comments.length === 0 ? (
                   <p className="text-xs text-[#8c948a] py-1">
-                    {showCommunity ? '첫 번째 관찰 응원 댓글을 남겨보세요.' : '아직 등록된 댓글이 없습니다.'}
+                    {!under14
+                      ? communityActive
+                        ? '첫 번째 관찰 응원 댓글을 남겨보세요.'
+                        : '탐험가 댓글 기능이 곧 열려요.'
+                      : '아직 등록된 댓글이 없습니다.'}
                   </p>
                 ) : (
                   <div className="space-y-2">
@@ -1999,54 +2050,74 @@ export const MemoDetailModal: React.FC<MemoDetailModalProps> = ({
 
           {/* Sticky Footer: Comment Composer + Bottom Reaction Bar (62) */}
           <div className="border-t border-[#e6e9e5] bg-white shrink-0">
-            {showCommunity && (
-              <form onSubmit={handleSubmitComment} className="px-4 pt-2.5 pb-1.5">
-                {isLoggedIn ? (
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={commentText}
-                      onChange={(e) => setCommentText(e.target.value)}
-                      placeholder="관찰 응원 댓글 남기기 (개인정보 입력 금지)"
-                      maxLength={180}
-                      className="flex-1 h-9 px-3.5 rounded-full bg-[#f4f5f4] text-xs text-[#202320] placeholder:text-[#8c948a] focus:outline-none"
-                    />
-                    <button
-                      type="submit"
-                      disabled={!commentText.trim()}
-                      className="w-9 h-9 rounded-full bg-black disabled:bg-[#d2d7d1] text-white flex items-center justify-center cursor-pointer"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex items-center justify-between gap-2 py-0.5">
-                    <span className="text-xs text-[#8c948a]">로그인하면 댓글을 쓸 수 있어요.</span>
-                    <button
-                      type="button"
-                      onClick={onOpenLoginModal}
-                      className="px-3 py-1 rounded-full bg-black text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
-                    >
-                      <LogIn className="w-3 h-3" />
-                      <span>로그인</span>
-                    </button>
-                  </div>
-                )}
-              </form>
+            {!under14 && (
+              communityActive ? (
+                <form onSubmit={handleSubmitComment} className="px-4 pt-2.5 pb-1.5">
+                  {isLoggedIn ? (
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={commentText}
+                        onChange={(e) => setCommentText(e.target.value)}
+                        placeholder="관찰 응원 댓글 남기기 (개인정보 입력 금지)"
+                        maxLength={180}
+                        className="flex-1 h-11 px-4 rounded-full bg-[#f4f5f4] text-xs text-[#202320] placeholder:text-[#8c948a] focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!commentText.trim()}
+                        aria-label="댓글 등록"
+                        className="w-11 h-11 rounded-full bg-black disabled:bg-[#d2d7d1] text-white flex items-center justify-center cursor-pointer shrink-0"
+                      >
+                        <Send className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2 py-0.5">
+                      <span className="text-xs text-[#8c948a]">로그인하면 댓글을 쓸 수 있어요.</span>
+                      <button
+                        type="button"
+                        onClick={onOpenLoginModal}
+                        className="px-3.5 py-2 rounded-full bg-black text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        <LogIn className="w-3 h-3" />
+                        <span>로그인</span>
+                      </button>
+                    </div>
+                  )}
+                </form>
+              ) : (
+                <div className="px-4 pt-2.5 pb-1">
+                  <button
+                    type="button"
+                    onClick={() => onRequireStage2Community?.()}
+                    className="w-full h-11 px-3.5 rounded-full bg-[#f4f5f4] hover:bg-[#eaede9] text-xs text-[#626961] flex items-center justify-between cursor-pointer"
+                  >
+                    <span>탐험가 댓글을 남기며 소통해보세요</span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#f4fbdd] text-[#6d8911] border border-[#c4eb43]">
+                      곧 열려요
+                    </span>
+                  </button>
+                </div>
+              )
             )}
 
-            <div className="px-4 py-2.5 flex items-center gap-5 text-xs font-semibold text-[#626961]">
-              {showCommunity && (
+            <div className="px-4 py-2 pb-4 sm:pb-2.5 flex items-center gap-5 text-xs font-semibold text-[#626961]">
+              {!under14 && (
                 <button
                   type="button"
                   onClick={() => {
+                    if (!communityActive) {
+                      onRequireStage2Community?.();
+                      return;
+                    }
                     if (!isLoggedIn) {
                       onOpenLoginModal?.();
                       return;
                     }
                     onToggleLike(memo.id);
                   }}
-                  className={`flex items-center gap-1.5 cursor-pointer tabular-nums ${
+                  className={`min-h-[44px] flex items-center gap-1.5 cursor-pointer tabular-nums ${
                     memo.likedByMe ? 'text-[#ff5100] font-bold' : 'text-[#626961] hover:text-[#202320]'
                   }`}
                 >
@@ -2055,7 +2126,7 @@ export const MemoDetailModal: React.FC<MemoDetailModalProps> = ({
                 </button>
               )}
 
-              <span className="flex items-center gap-1.5 tabular-nums">
+              <span className="min-h-[44px] flex items-center gap-1.5 tabular-nums">
                 <MessageCircle className="w-4 h-4" />
                 <span>{memo.comments.length}</span>
               </span>
@@ -2063,7 +2134,7 @@ export const MemoDetailModal: React.FC<MemoDetailModalProps> = ({
               <button
                 type="button"
                 onClick={() => onToggleBookmark(memo.id)}
-                className={`flex items-center gap-1.5 cursor-pointer ${
+                className={`min-h-[44px] flex items-center gap-1.5 cursor-pointer ${
                   isBookmarked ? 'text-[#6d8911] font-bold' : 'text-[#626961] hover:text-[#202320]'
                 }`}
               >
@@ -2075,7 +2146,7 @@ export const MemoDetailModal: React.FC<MemoDetailModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsShareSheetOpen(true)}
-                  className="ml-auto flex items-center gap-1.5 text-[#202320] hover:text-[#6d8911] cursor-pointer font-bold"
+                  className="ml-auto min-h-[44px] flex items-center gap-1.5 text-[#202320] hover:text-[#6d8911] cursor-pointer font-bold"
                 >
                   <Share2 className="w-4 h-4" />
                   <span>메모 공유</span>
@@ -2109,7 +2180,7 @@ export const MemoDetailModal: React.FC<MemoDetailModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsShareSheetOpen(false)}
-                    className="w-8 h-8 rounded-full bg-[#f4f5f4] hover:bg-[#e6e9e5] flex items-center justify-center text-[#626961] transition-colors cursor-pointer"
+                    className="w-11 h-11 -mr-1.5 rounded-full bg-[#f4f5f4] hover:bg-[#e6e9e5] flex items-center justify-center text-[#626961] transition-colors cursor-pointer"
                     aria-label="닫기"
                   >
                     <X className="w-4 h-4" />
@@ -2120,7 +2191,7 @@ export const MemoDetailModal: React.FC<MemoDetailModalProps> = ({
                 <div className="flex-1 min-h-0 overflow-y-auto px-5 pb-5 space-y-4 scrollbar-none">
                   {/* 사진 선택 줄 (사진 2장 이상일 때만 표시, 1장이면 숨김) */}
                   {memoPhotos.length > 1 && (
-                    <div className="flex items-center gap-2 overflow-x-auto scrollbar-none py-0.5">
+                    <HorizontalScrollStrip className="flex items-center gap-2 py-0.5">
                       {memoPhotos.map((src, idx) => (
                         <button
                           key={`${src}-${idx}`}
@@ -2140,12 +2211,12 @@ export const MemoDetailModal: React.FC<MemoDetailModalProps> = ({
                           />
                         </button>
                       ))}
-                    </div>
+                    </HorizontalScrollStrip>
                   )}
 
-                  {/* F-05 Preview Stage */}
+                  {/* F-05 Preview Stage (1:1 Square) */}
                   <div className="bg-[#f4f5f4] rounded-[24px] p-5 flex items-center justify-center">
-                    <div className="relative w-full max-w-[260px] aspect-[4/5] rounded-[18px] overflow-hidden bg-white shadow-sm">
+                    <div className="relative w-full max-w-[260px] aspect-square rounded-[18px] overflow-hidden bg-white shadow-sm">
                       {activeSharePhotoUrl ? (
                         <img
                           src={activeSharePhotoUrl}
@@ -2352,7 +2423,7 @@ export const WriteMemoModal: React.FC<WriteMemoModalProps> = ({
     };
   }, [chosenSpecimen, currentCenter]);
 
-  const { showCommunity } = getUnder14DesignFlags(userAccount);
+  const { communityActive } = getAppFeatureFlags(userAccount);
   const effectiveSpeciesName = chosenSpecimen?.koreanName || '내 도감 생물';
   const effectiveSciName = chosenSpecimen?.scientificName || 'Species observata';
 
@@ -2378,7 +2449,7 @@ export const WriteMemoModal: React.FC<WriteMemoModalProps> = ({
 
   const handlePublish = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!showCommunity || !chosenSpecimen) return;
+    if (!communityActive || !chosenSpecimen) return;
     if (!userAccount?.isLoggedIn) {
       onOpenLoginModal?.();
       return;
@@ -2433,17 +2504,17 @@ export const WriteMemoModal: React.FC<WriteMemoModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="w-10 h-10 rounded-full bg-white border border-[#e6e9e5] flex items-center justify-center text-[#202320] cursor-pointer shadow-2xs"
+              className="w-11 h-11 rounded-full bg-white border border-[#e6e9e5] flex items-center justify-center text-[#202320] cursor-pointer shadow-2xs"
               aria-label="뒤로"
             >
               <ChevronLeft className="w-5 h-5" />
             </button>
             <h3 className="text-[16px] font-bold text-[#202320]">메모 쓰기</h3>
-            <div className="w-10" />
+            <div className="w-11" />
           </div>
 
           <form onSubmit={handlePublish} className="flex-1 flex flex-col overflow-hidden">
-            <div className="px-4 pt-1 pb-6 overflow-y-auto space-y-4 flex-1 scrollbar-none">
+            <div className="px-4 pt-1 pb-6 overflow-y-auto overscroll-contain space-y-4 flex-1 scrollbar-none">
               {!userAccount?.isLoggedIn && (
                 <div className="p-3.5 rounded-2xl bg-[#fff8e6] border border-[#f5d57a] flex items-center justify-between gap-3">
                   <span className="text-xs font-medium text-[#202320]">
@@ -2480,7 +2551,7 @@ export const WriteMemoModal: React.FC<WriteMemoModalProps> = ({
                 </div>
 
                 {collectedSpecimens.length > 0 ? (
-                  <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+                  <HorizontalScrollStrip className="flex items-center gap-2 pb-1">
                     {collectedSpecimens.map((sp) => {
                       const isSelected = chosenSpecimen?.id === sp.id;
                       const thumb =
@@ -2521,7 +2592,7 @@ export const WriteMemoModal: React.FC<WriteMemoModalProps> = ({
                         </button>
                       );
                     })}
-                  </div>
+                  </HorizontalScrollStrip>
                 ) : (
                   <div className="p-4 rounded-2xl bg-[#f4f5f4] text-xs text-[#626961] leading-relaxed">
                     아직 내 도감에 수집한 생물이 없어요. 하단 카메라로 생물을 먼저 포착해 도감을 채우면 그 기록과 위치를 바탕으로 탐험 메모를 남길 수 있어요.
@@ -2536,7 +2607,7 @@ export const WriteMemoModal: React.FC<WriteMemoModalProps> = ({
                     <span>내 도감 사진에서 첨부 ({selectedPhotoUrls.length}/{recordPhotosForChosen.length})</span>
                     <span>터치해 포함/제외</span>
                   </div>
-                  <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+                  <HorizontalScrollStrip className="flex items-center gap-2 pb-1">
                     {recordPhotosForChosen.map((src, idx) => {
                       const isIncluded = selectedPhotoUrls.includes(src);
                       return (
@@ -2566,7 +2637,7 @@ export const WriteMemoModal: React.FC<WriteMemoModalProps> = ({
                         </button>
                       );
                     })}
-                  </div>
+                  </HorizontalScrollStrip>
                 </div>
               )}
 
@@ -2680,7 +2751,7 @@ export const WriteMemoModal: React.FC<WriteMemoModalProps> = ({
               </p>
             </div>
 
-            <div className="p-4 bg-[#fbfbfb] border-t border-[#e6e9e5] shrink-0">
+            <div className="p-4 pb-6 sm:pb-4 bg-[#fbfbfb] border-t border-[#e6e9e5] shrink-0">
               <button
                 type="submit"
                 disabled={!hasCollectedSpecimen}
@@ -2719,6 +2790,10 @@ interface ExplorerProfileModalProps {
   onSelectPublicEntry?: (entry: PublicSpecimenEntry) => void;
   onOpenLoginModal?: () => void;
   onOpenMyPage?: () => void;
+  onUpdateStats?: (patch: Partial<UserStats>) => void;
+  onUpdateAccount?: (patch: Partial<UserAccount>) => void;
+  onOpenPrivacySettings?: () => void;
+  onShowToast?: (msg: string) => void;
 }
 
 export const ExplorerProfileModal: React.FC<ExplorerProfileModalProps> = ({
@@ -2732,21 +2807,31 @@ export const ExplorerProfileModal: React.FC<ExplorerProfileModalProps> = ({
   memos,
   onBlockUser,
   onSelectMemo,
-  onSelectPublicEntry,
   onOpenLoginModal,
   onOpenMyPage,
+  onUpdateStats,
+  onUpdateAccount,
+  onOpenPrivacySettings,
+  onShowToast,
 }) => {
-  const [activeTab, setActiveTab] = useState<'memos' | 'encyclopedia' | 'badges'>(initialTab);
-  const [encyclopediaCategory, setEncyclopediaCategory] = useState<string>('all');
+  const [activeTab, setActiveTab] = useState<'memos' | 'badges'>(
+    initialTab === 'badges' ? 'badges' : 'memos'
+  );
   const [badgeFilter, setBadgeFilter] = useState<'all' | 'unlocked' | 'locked'>('all');
   const [dismissNotice, setDismissNotice] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [selectedBadgeDetail, setSelectedBadgeDetail] = useState<EvaluatedBadge | null>(null);
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const [editName, setEditName] = useState('');
+  const [editBio, setEditBio] = useState('');
+  const [editRecordsPublic, setEditRecordsPublic] = useState(true);
+  const [editBadgesPublic, setEditBadgesPublic] = useState(true);
+  const [editRankingPublic, setEditRankingPublic] = useState(true);
 
   useEffect(() => {
-    setActiveTab(isOwnAccount && initialTab === 'encyclopedia' ? 'memos' : initialTab);
-    setEncyclopediaCategory('all');
+    setActiveTab(initialTab === 'badges' ? 'badges' : 'memos');
     setSelectedBadgeDetail(null);
+    setIsEditingProfile(false);
   }, [profile?.id, initialTab, isOwnAccount]);
 
   const safeStats: UserStats = useMemo(
@@ -2788,38 +2873,12 @@ export const ExplorerProfileModal: React.FC<ExplorerProfileModalProps> = ({
     return evaluateExplorerBadges([], otherStats, undefined);
   }, [isOwnAccount, specimens, safeStats, userAccount, profile]);
 
-  const publicEntries = useMemo(() => {
-    if (!profile || isOwnAccount) return [];
-    const curated = EXPLORER_PUBLIC_SPECIMENS.filter((e) => e.authorId === profile.id);
-    const seenSpecies = new Set(curated.map((e) => e.speciesKoreanName));
-    const fromMemos: PublicSpecimenEntry[] = memos
-      .filter((m) => m.authorId === profile.id && !seenSpecies.has(m.speciesKoreanName))
-      .map((m) => ({
-        id: `pub-memo-${m.id}`,
-        authorId: m.authorId,
-        authorName: m.authorName,
-        authorTitle: m.authorTitle,
-        authorEmoji: m.authorEmoji,
-        speciesKoreanName: m.speciesKoreanName,
-        speciesScientificName: m.speciesScientificName,
-        category: m.category,
-        photoUrl: m.photoUrl,
-        observedDate: m.createdAt,
-        regionLabel: m.isProtectedSpecies ? m.regionLabel : m.placeName || m.regionLabel,
-        habitatType: m.regionLabel || '자연 서식지',
-        fieldNote: m.memoText,
-        isProtectedSpecies: m.isProtectedSpecies,
-      }));
-    return [...curated, ...fromMemos];
-  }, [profile, isOwnAccount, memos]);
-
   if (!profile) return null;
 
   const userMemos = memos.filter((m) => m.authorId === profile.id);
   const totalHeartsReceived = userMemos.reduce((sum, m) => sum + (m.likesCount || 0), 0);
   const isLoggedIn = !!userAccount?.isLoggedIn;
-  const { under14 } = getUnder14DesignFlags(userAccount);
-  const totalPolicyBadges = under14 ? TOTAL_POLICY_BADGES_UNDER14 : TOTAL_POLICY_BADGES_ADULT;
+  const { totalBadgesCount: totalPolicyBadges, under14 } = getAppFeatureFlags(userAccount);
 
   const unlockedBadges = badges.filter((b) => b.isUnlocked);
   const sortedBadges = [...badges].sort((a, b) => Number(b.isUnlocked) - Number(a.isUnlocked));
@@ -2830,6 +2889,9 @@ export const ExplorerProfileModal: React.FC<ExplorerProfileModalProps> = ({
         if (badgeFilter === 'locked') return !b.isUnlocked;
         return true;
       });
+
+  const ownRecordsHidden = isOwnAccount && userStats?.captureRecordsPublic === false;
+  const ownBadgesHidden = isOwnAccount && userStats?.badgeHistoryPublic === false;
 
   const titleInfo = getExplorerTitleInfo(specimens, safeStats, userAccount);
   const nextTierLevel =
@@ -2845,6 +2907,43 @@ export const ExplorerProfileModal: React.FC<ExplorerProfileModalProps> = ({
 
   const otherLevel = EXPLORER_LEVEL_RANKING_SEED[profile.id] || Math.max(3, Math.floor(profile.speciesCount / 3));
 
+  const openInlineEdit = () => {
+    setEditName((userAccount?.name || profile.name || '').slice(0, 20));
+    setEditBio((userStats?.profileBio ?? profile.bio ?? '').slice(0, 40));
+    setEditRecordsPublic(userStats?.captureRecordsPublic !== false);
+    setEditBadgesPublic(userStats?.badgeHistoryPublic !== false);
+    setEditRankingPublic(!under14 && !userStats?.hideFromRanking);
+    setIsEditingProfile(true);
+  };
+
+  const handleSaveInlineProfile = () => {
+    const cleanName = editName.trim() || profile.name;
+    onUpdateAccount?.({ name: cleanName });
+    onUpdateStats?.({
+      profileBio: editBio.trim(),
+      captureRecordsPublic: editRecordsPublic,
+      badgeHistoryPublic: editBadgesPublic,
+      hideFromRanking: under14 ? true : !editRankingPublic,
+    });
+    setIsEditingProfile(false);
+    onShowToast?.('프로필과 공개 설정이 저장되었어요.');
+  };
+
+  const renderPrivacySwitch = (isOn: boolean, onClick: () => void, ariaLabel: string, disabled?: boolean) => (
+    <button
+      type="button"
+      onClick={disabled ? undefined : onClick}
+      aria-label={ariaLabel}
+      aria-pressed={isOn}
+      disabled={disabled}
+      className={`w-12 h-7 rounded-full transition-colors p-1 flex items-center shrink-0 ${
+        disabled ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'
+      } ${isOn ? 'bg-[#10b981] justify-end' : 'bg-[#e6e9e5] justify-start'}`}
+    >
+      <div className="w-5 h-5 rounded-full bg-white shadow-xs" />
+    </button>
+  );
+
   return (
     <AnimatePresence>
       <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#fbfbfb] sm:bg-black/50 sm:backdrop-blur-xs p-0 sm:p-4">
@@ -2854,20 +2953,28 @@ export const ExplorerProfileModal: React.FC<ExplorerProfileModalProps> = ({
           exit={{ opacity: 0, y: 24 }}
           className="w-full h-full sm:h-auto sm:max-h-[90vh] sm:max-w-lg bg-[#fbfbfb] sm:rounded-[28px] shadow-2xl sm:border sm:border-[#e6e9e5] overflow-hidden flex flex-col"
         >
-          {/* Header (46 / 42) - 중복된 탐험맵 설정 진입 제거 */}
+          {/* Header */}
           <div className="px-4 pt-3 pb-2 flex items-center justify-between shrink-0 relative">
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => (isEditingProfile ? setIsEditingProfile(false) : onClose())}
               className="w-10 h-10 rounded-full bg-white border border-[#e6e9e5] flex items-center justify-center text-[#202320] cursor-pointer shadow-2xs"
               aria-label="뒤로"
             >
               <ChevronLeft className="w-5 h-5" />
             </button>
             <h3 className="text-[16px] font-bold text-[#202320]">
-              {isOwnAccount ? '내 프로필' : '탐험가 프로필'}
+              {isEditingProfile ? '프로필 편집' : isOwnAccount ? '내 프로필' : '탐험가 프로필'}
             </h3>
-            {isOwnAccount ? (
+            {isEditingProfile ? (
+              <button
+                type="button"
+                onClick={handleSaveInlineProfile}
+                className="min-h-[36px] px-3 rounded-full text-[14px] font-bold text-[#202320] hover:bg-[#f4f5f4] cursor-pointer"
+              >
+                저장
+              </button>
+            ) : isOwnAccount ? (
               <div className="w-10" />
             ) : (
               <div className="flex items-center gap-1.5 relative">
@@ -2882,7 +2989,7 @@ export const ExplorerProfileModal: React.FC<ExplorerProfileModalProps> = ({
               </div>
             )}
 
-            {isMenuOpen && !isOwnAccount && (
+            {isMenuOpen && !isOwnAccount && !isEditingProfile && (
               <>
                 <div className="fixed inset-0 z-10" onClick={() => setIsMenuOpen(false)} />
                 <div className="absolute right-4 top-14 z-20 w-44 bg-white rounded-2xl border border-[#e6e9e5] shadow-xl py-1.5 text-xs">
@@ -2903,43 +3010,169 @@ export const ExplorerProfileModal: React.FC<ExplorerProfileModalProps> = ({
             )}
           </div>
 
+          {isEditingProfile ? (
+            /* 프로필 편집 인라인 화면 (이름 · 소개 · 포착 기록/뱃지/랭킹 공개 설정) */
+            <div className="px-4 pt-3 pb-8 overflow-y-auto space-y-5 flex-1 scrollbar-none">
+              <div className="flex flex-col items-center pt-1">
+                <div className="w-20 h-20 rounded-full bg-[#fdf6dc] border border-[#f0e6c2] flex items-center justify-center text-4xl">
+                  {profile.avatarEmoji}
+                </div>
+              </div>
+
+              <div className="bg-white rounded-[20px] border border-[#e6e9e5] divide-y divide-[#f2f3f2] overflow-hidden">
+                <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                  <span className="text-[14px] font-semibold text-[#626961] w-14 shrink-0">이름</span>
+                  <input
+                    type="text"
+                    value={editName}
+                    maxLength={20}
+                    onChange={(e) => setEditName(e.target.value)}
+                    placeholder="탐험가 이름"
+                    className="flex-1 min-w-0 text-[15px] font-bold text-[#202320] bg-transparent focus:outline-none text-right"
+                  />
+                </div>
+                <div className="px-4 py-3.5 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[14px] font-semibold text-[#626961]">소개</span>
+                    <span className="text-[11px] text-[#8c948a] tabular-nums">{editBio.length}/40</span>
+                  </div>
+                  <input
+                    type="text"
+                    value={editBio}
+                    maxLength={40}
+                    onChange={(e) => setEditBio(e.target.value)}
+                    placeholder="소개글 작성 (40자 이내)"
+                    className="w-full text-[14px] text-[#202320] placeholder:text-[#b8beb6] bg-transparent focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <h4 className="text-xs font-bold text-[#8c948a] px-1">공개 설정</h4>
+                <div className="bg-white rounded-[20px] border border-[#e6e9e5] divide-y divide-[#f2f3f2] overflow-hidden">
+                  <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <span className="text-[15px] font-semibold text-[#202320] block">포착 기록 공개</span>
+                      <span className="text-xs text-[#8c948a] block mt-0.5">
+                        내 프로필에서 내 탐험 메모·포착 기록을 다른 탐험가에게 보여줘요
+                      </span>
+                    </div>
+                    {renderPrivacySwitch(
+                      editRecordsPublic,
+                      () => setEditRecordsPublic((v) => !v),
+                      '포착 기록 공개'
+                    )}
+                  </div>
+
+                  <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <span className="text-[15px] font-semibold text-[#202320] block">획득 뱃지 공개</span>
+                      <span className="text-xs text-[#8c948a] block mt-0.5">
+                        다른 탐험가에게 내 획득 뱃지 목록을 보여줘요
+                      </span>
+                    </div>
+                    {renderPrivacySwitch(
+                      editBadgesPublic,
+                      () => setEditBadgesPublic((v) => !v),
+                      '획득 뱃지 공개'
+                    )}
+                  </div>
+
+                  <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <span className="text-[15px] font-semibold text-[#202320] block">탐험 랭킹 참여</span>
+                      <span className="text-xs text-[#8c948a] block mt-0.5">
+                        {under14
+                          ? '만 14세 미만 보호 모드로 랭킹에서 자동 숨겨져요'
+                          : '탐험 랭킹에 내 이름과 점수를 표시해요'}
+                      </span>
+                    </div>
+                    {renderPrivacySwitch(
+                      editRankingPublic,
+                      () => setEditRankingPublic((v) => !v),
+                      '탐험 랭킹 참여',
+                      under14
+                    )}
+                  </div>
+
+                  {onOpenPrivacySettings && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenPrivacySettings();
+                      }}
+                      className="w-full min-h-[48px] px-4 py-3 flex items-center justify-between text-left hover:bg-[#fafbfa] cursor-pointer"
+                    >
+                      <span className="text-[13.5px] font-semibold text-[#626961]">전체 공개 · 위치 보호 설정</span>
+                      <ChevronRight className="w-4 h-4 text-[#8c948a]" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : (
           <div className="px-4 pt-2 pb-6 overflow-y-auto space-y-5 flex-1 scrollbar-none">
-            {/* Centered Profile Hero (46 / 42) */}
+            {/* Centered Profile Hero */}
             <div className="flex flex-col items-center text-center space-y-2 pt-1">
               <div className="w-16 h-16 rounded-full bg-[#fdf6dc] border border-[#f0e6c2] flex items-center justify-center text-3xl">
                 {profile.avatarEmoji}
               </div>
-              <div>
+              <div className="px-4">
                 <h4 className="text-[20px] font-bold text-[#202320]">{profile.name}</h4>
                 <p className="text-xs text-[#8c948a] mt-0.5">
                   {isOwnAccount
                     ? `${profile.joinedAt}부터 탐험 중`
                     : `${profile.titleBadge} · Lv.${otherLevel}`}
                 </p>
+                {(isOwnAccount ? userStats?.profileBio : profile.bio) && (
+                  <p className="text-[13px] text-[#626961] mt-1.5 leading-snug">
+                    {isOwnAccount ? userStats?.profileBio : profile.bio}
+                  </p>
+                )}
               </div>
 
               {isOwnAccount && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    if (isLoggedIn) {
-                      onOpenMyPage?.();
-                    } else {
-                      onOpenLoginModal?.();
-                    }
-                  }}
-                  className="w-full h-11 rounded-2xl bg-[#f4f5f4] hover:bg-[#e6e9e5] text-[14px] font-bold text-[#202320] transition-colors cursor-pointer mt-2"
-                >
-                  {isLoggedIn ? '프로필 편집' : '로그인 / 프로필 시작하기'}
-                </button>
+                <div className="w-full flex items-center gap-2 mt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!isLoggedIn) {
+                        onClose();
+                        onOpenLoginModal?.();
+                        return;
+                      }
+                      if (onUpdateStats || onUpdateAccount) {
+                        openInlineEdit();
+                      } else {
+                        onClose();
+                        onOpenMyPage?.();
+                      }
+                    }}
+                    className="flex-1 h-11 rounded-2xl bg-[#f4f5f4] hover:bg-[#e6e9e5] text-[14px] font-bold text-[#202320] transition-colors cursor-pointer"
+                  >
+                    {isLoggedIn ? '프로필 편집' : '로그인 / 프로필 시작하기'}
+                  </button>
+                  {onOpenPrivacySettings && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenPrivacySettings();
+                      }}
+                      className="h-11 px-4 rounded-2xl bg-white border border-[#e6e9e5] hover:bg-[#f4f5f4] text-[13px] font-bold text-[#626961] transition-colors cursor-pointer shrink-0"
+                    >
+                      공개 설정
+                    </button>
+                  )}
+                </div>
               )}
             </div>
 
-            {/* Other Profile Notice (42) */}
+            {/* Other Profile Notice */}
             {!isOwnAccount && !dismissNotice && (
               <div className="bg-[#f4f5f4] rounded-2xl px-4 py-3 flex items-center justify-between text-xs text-[#626961]">
-                <span>탐험가가 공개한 탐험 메모와 관찰 기록을 볼 수 있어요.</span>
+                <span>탐험가가 지도에 공개한 탐험 메모와 획득 뱃지를 볼 수 있어요.</span>
                 <button
                   type="button"
                   onClick={() => setDismissNotice(true)}
@@ -2950,7 +3183,7 @@ export const ExplorerProfileModal: React.FC<ExplorerProfileModalProps> = ({
               </div>
             )}
 
-            {/* Own Profile Level Progress Card (46) */}
+            {/* Own Profile Level Progress Card */}
             {isOwnAccount && (
               <div className="bg-white rounded-[20px] border border-[#e6e9e5] p-4 space-y-2.5">
                 <div className="text-[16px] font-bold text-[#202320]">
@@ -2977,7 +3210,9 @@ export const ExplorerProfileModal: React.FC<ExplorerProfileModalProps> = ({
             <div className="bg-[#f4f5f4] rounded-[20px] grid grid-cols-3 divide-x divide-[#e6e9e5] py-4 text-center">
               <div>
                 <span className="text-[18px] font-bold text-[#202320] tabular-nums block">
-                  {isOwnAccount ? userMemos.length : Math.max(profile.memoCount, userMemos.length)}개
+                  {ownRecordsHidden
+                    ? '비공개'
+                    : `${isOwnAccount ? userMemos.length : Math.max(profile.memoCount, userMemos.length)}개`}
                 </span>
                 <span className="text-[11px] font-medium text-[#8c948a]">탐험 메모</span>
               </div>
@@ -2989,7 +3224,9 @@ export const ExplorerProfileModal: React.FC<ExplorerProfileModalProps> = ({
               </div>
               <div>
                 <span className="text-[18px] font-bold text-[#202320] tabular-nums block">
-                  {isOwnAccount
+                  {ownBadgesHidden
+                    ? '비공개'
+                    : isOwnAccount
                     ? `${unlockedBadges.length} / ${totalPolicyBadges}개`
                     : `${profile.speciesCount}종`}
                 </span>
@@ -2999,7 +3236,7 @@ export const ExplorerProfileModal: React.FC<ExplorerProfileModalProps> = ({
               </div>
             </div>
 
-            {/* Underline Tabs: 탐험 메모 | 관찰 기록 (타인) | 획득 뱃지 */}
+            {/* Underline Tabs: 탐험 메모 | 획득 뱃지 (타인의 세부 도감은 비공개) */}
             <div className="flex border-b border-[#e6e9e5]">
               <button
                 type="button"
@@ -3013,20 +3250,6 @@ export const ExplorerProfileModal: React.FC<ExplorerProfileModalProps> = ({
                   <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#202320]" />
                 )}
               </button>
-              {!isOwnAccount && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('encyclopedia')}
-                  className={`flex-1 py-3 text-[15px] relative cursor-pointer ${
-                    activeTab === 'encyclopedia' ? 'font-bold text-[#202320]' : 'font-semibold text-[#8c948a]'
-                  }`}
-                >
-                  <span>관찰 기록</span>
-                  {activeTab === 'encyclopedia' && (
-                    <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#202320]" />
-                  )}
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() => setActiveTab('badges')}
@@ -3044,6 +3267,18 @@ export const ExplorerProfileModal: React.FC<ExplorerProfileModalProps> = ({
             {/* TAB: 탐험 메모 */}
             {activeTab === 'memos' && (
               <div className="space-y-2.5">
+                {ownRecordsHidden && (
+                  <div className="px-3.5 py-2.5 rounded-2xl bg-[#f4f5f4] flex items-center justify-between gap-2 text-xs text-[#626961]">
+                    <span>현재 내 포착 기록이 다른 탐험가에게 비공개로 설정되어 있어요.</span>
+                    <button
+                      type="button"
+                      onClick={openInlineEdit}
+                      className="font-bold text-[#202320] shrink-0 cursor-pointer hover:underline"
+                    >
+                      변경
+                    </button>
+                  </div>
+                )}
                 {userMemos.length === 0 ? (
                   <div className="p-8 rounded-[20px] bg-white border border-[#e6e9e5] text-center text-xs text-[#8c948a]">
                     아직 지도에 공유한 메모가 없어요.
@@ -3078,8 +3313,8 @@ export const ExplorerProfileModal: React.FC<ExplorerProfileModalProps> = ({
                               {m.speciesKoreanName}
                             </span>
                             {m.isProtectedSpecies && (
-                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#f4fbdd] text-[#6d8911] shrink-0">
-                                보호종
+                              <span className="text-[11px] font-semibold text-[#6d8911] shrink-0">
+                                🛡️ 보호종
                               </span>
                             )}
                           </div>
@@ -3095,105 +3330,21 @@ export const ExplorerProfileModal: React.FC<ExplorerProfileModalProps> = ({
               </div>
             )}
 
-            {/* TAB: 관찰 기록 (지도 핀 이동) */}
-            {activeTab === 'encyclopedia' && !isOwnAccount && (() => {
-              const availableCats: string[] = Array.from(
-                new Set<string>(publicEntries.map((e) => e.category))
-              );
-              const filteredEntries =
-                encyclopediaCategory === 'all'
-                  ? publicEntries
-                  : publicEntries.filter((e) => e.category === encyclopediaCategory);
-              return (
-                <div className="space-y-3">
-                  {availableCats.length > 1 && (
-                    <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
-                      <button
-                        type="button"
-                        onClick={() => setEncyclopediaCategory('all')}
-                        className={`px-3 py-1.5 rounded-full text-xs font-bold shrink-0 cursor-pointer tabular-nums ${
-                          encyclopediaCategory === 'all'
-                            ? 'bg-[#202320] text-white'
-                            : 'bg-white border border-[#e6e9e5] text-[#626961]'
-                        }`}
-                      >
-                        전체 {publicEntries.length}
-                      </button>
-                      {availableCats.map((cat) => (
-                        <button
-                          key={cat}
-                          type="button"
-                          onClick={() => setEncyclopediaCategory(cat)}
-                          className={`px-3 py-1.5 rounded-full text-xs font-bold shrink-0 cursor-pointer ${
-                            encyclopediaCategory === cat
-                              ? 'bg-[#202320] text-white'
-                              : 'bg-white border border-[#e6e9e5] text-[#626961]'
-                          }`}
-                        >
-                          {getSpeciesTaxonomyCategoryLabel(cat)}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {filteredEntries.length === 0 ? (
-                    <div className="p-8 rounded-[20px] bg-white border border-[#e6e9e5] text-center text-xs text-[#8c948a]">
-                      공개된 관찰 기록이 아직 없어요.
-                    </div>
-                  ) : (
-                    filteredEntries.map((entry) => (
-                      <button
-                        key={entry.id}
-                        type="button"
-                        onClick={() => {
-                          onClose();
-                          onSelectPublicEntry?.(entry);
-                        }}
-                        className="w-full p-3 rounded-[20px] bg-white border border-[#e6e9e5] hover:border-[#c4eb43] flex items-center justify-between gap-3 text-left cursor-pointer transition-colors"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          {entry.photoUrl ? (
-                            <img
-                              src={entry.photoUrl}
-                              alt={entry.speciesKoreanName}
-                              referrerPolicy="no-referrer"
-                              className="w-13 h-13 rounded-2xl object-cover shrink-0 bg-[#f4f5f4]"
-                            />
-                          ) : (
-                            <div className="w-13 h-13 rounded-2xl bg-[#f4f5f4] flex items-center justify-center shrink-0">
-                              <Camera className="w-4 h-4 text-[#8c948a]" />
-                            </div>
-                          )}
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-[15px] font-bold text-[#202320] truncate">
-                                {entry.speciesKoreanName}
-                              </span>
-                              {entry.isProtectedSpecies && (
-                                <span className="text-[11px] font-semibold text-[#6d8911] shrink-0">
-                                  🛡️ 보호종
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[11px] text-[#8c948a] italic truncate">
-                              {entry.speciesScientificName}
-                            </div>
-                            <div className="text-xs text-[#626961] truncate mt-0.5 tabular-nums">
-                              {entry.regionLabel} · {entry.habitatType} · {entry.observedDate}
-                            </div>
-                          </div>
-                        </div>
-                        <ChevronRight className="w-4 h-4 text-[#8c948a] shrink-0" />
-                      </button>
-                    ))
-                  )}
-                </div>
-              );
-            })()}
-
             {/* TAB: 획득 뱃지 (46 / 56) */}
             {activeTab === 'badges' && (
               <div className="space-y-4">
+                {ownBadgesHidden && (
+                  <div className="px-3.5 py-2.5 rounded-2xl bg-[#f4f5f4] flex items-center justify-between gap-2 text-xs text-[#626961]">
+                    <span>현재 획득 뱃지가 다른 탐험가에게 비공개로 설정되어 있어요.</span>
+                    <button
+                      type="button"
+                      onClick={openInlineEdit}
+                      className="font-bold text-[#202320] shrink-0 cursor-pointer hover:underline"
+                    >
+                      변경
+                    </button>
+                  </div>
+                )}
                 {isOwnAccount && (
                   <div className="flex items-center gap-2">
                     {[
@@ -3253,9 +3404,8 @@ export const ExplorerProfileModal: React.FC<ExplorerProfileModalProps> = ({
                               {getTierBadgeLabel(b.tier)}
                             </span>
                           ) : (
-                            <span className="text-[10px] text-[#8c948a] tabular-nums">
-                              {b.currentProgress}/{b.targetProgress}
-                              {b.progressUnit}
+                            <span className="text-[10px] font-medium text-[#8c948a]">
+                              미획득
                             </span>
                           )}
                         </button>
@@ -3266,8 +3416,9 @@ export const ExplorerProfileModal: React.FC<ExplorerProfileModalProps> = ({
               </div>
             )}
           </div>
+          )}
 
-          {/* Inline Badge Detail Modal (47 / 48) */}
+          {/* Inline Badge Detail Modal (47 / 48) - 이진 획득 상태만 표시 */}
           {selectedBadgeDetail && (
             <div
               className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-5 bg-black/50 backdrop-blur-xs"
@@ -3295,24 +3446,16 @@ export const ExplorerProfileModal: React.FC<ExplorerProfileModalProps> = ({
                   <div className="flex-1 min-w-0 space-y-2">
                     <p className="text-xs text-[#202320] leading-snug">{selectedBadgeDetail.desc}</p>
                     {isOwnAccount && (
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between text-[11px] font-semibold tabular-nums">
-                          <span className="text-[#626961]">
-                            {selectedBadgeDetail.isUnlocked ? '획득 완료' : '진행도'}
-                          </span>
-                          <span className="text-[#202320]">
-                            {selectedBadgeDetail.currentProgress} / {selectedBadgeDetail.targetProgress}
-                            {selectedBadgeDetail.progressUnit}
-                          </span>
-                        </div>
-                        <div className="w-full h-1.5 bg-[#f4f5f4] rounded-full overflow-hidden">
-                          <div
-                            className={`h-full rounded-full ${
-                              selectedBadgeDetail.isUnlocked ? 'bg-[#c4eb43]' : 'bg-[#202320]'
-                            }`}
-                            style={{ width: `${Math.max(4, selectedBadgeDetail.progressPct)}%` }}
-                          />
-                        </div>
+                      <div className="pt-0.5">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                            selectedBadgeDetail.isUnlocked
+                              ? 'bg-[#f4fbdd] text-[#6d8911] border border-[#c4eb43]'
+                              : 'bg-[#f4f5f4] text-[#8c948a]'
+                          }`}
+                        >
+                          {selectedBadgeDetail.isUnlocked ? '획득 완료' : '미획득'}
+                        </span>
                       </div>
                     )}
                   </div>
@@ -4085,6 +4228,7 @@ export interface NotificationsModalProps {
   onSelectMemoById: (memoId: string) => void;
   onOpenAttendanceModal?: () => void;
   onOpenReportHistory?: () => void;
+  onOpenNotificationSettings?: () => void;
   showCommunity: boolean;
 }
 
@@ -4096,8 +4240,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   onMarkAllNotificationsRead,
   onSelectMemoById,
   onOpenAttendanceModal,
-  onOpenReportHistory,
-  showCommunity,
+  onOpenNotificationSettings,
 }) => {
   const [selectedReportOutcome, setSelectedReportOutcome] = useState<ReportHistoryItem | null>(null);
 
@@ -4141,7 +4284,21 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
               <ChevronLeft className="w-5 h-5" />
             </button>
             <h3 className="text-[17px] font-bold text-[#202320]">알림</h3>
-            <div className="w-10" />
+            {onOpenNotificationSettings ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenNotificationSettings();
+                }}
+                className="w-10 h-10 rounded-full bg-white border border-[#e6e9e5] flex items-center justify-center text-[#202320] cursor-pointer shadow-2xs"
+                aria-label="알림 설정"
+              >
+                <Settings className="w-4.5 h-4.5" />
+              </button>
+            ) : (
+              <div className="w-10" />
+            )}
           </div>
 
           <div className="flex-1 overflow-y-auto p-4 space-y-6 scrollbar-none">
@@ -4458,7 +4615,10 @@ export interface MapSettingsModalProps {
   onUnblockUser?: (userId: string) => void;
   locationPermissionDenied?: boolean;
   onRequestLocationPermission?: () => void;
+  onOpenNotificationSettings?: () => void;
+  onOpenPrivacySettings?: () => void;
   showCommunity: boolean;
+  onRequireSoonOpen?: (key: SoonOpenFeatureKey) => void;
   onShowToast?: (msg: string) => void;
 }
 
@@ -4468,23 +4628,47 @@ export const MapSettingsModal: React.FC<MapSettingsModalProps> = ({
   userStats,
   onUpdateStats,
   onTogglePushDiscoveryAlerts,
+  hideProtectedLocations = true,
+  onToggleHideProtected,
   blockedUserIds = [],
   onUnblockUser,
   locationPermissionDenied = false,
   onRequestLocationPermission,
+  onOpenNotificationSettings,
+  onOpenPrivacySettings,
   showCommunity,
+  onRequireSoonOpen,
   onShowToast,
 }) => {
   const [isBlockedSubView, setIsBlockedSubView] = useState(false);
+  const [stage2Preview, setStage2Preview] = useState(isStage2PreviewMode());
 
   useEffect(() => {
     if (!isOpen) setIsBlockedSubView(false);
   }, [isOpen]);
 
+  useEffect(() => {
+    const handleToggleEvent = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      setStage2Preview(Boolean(detail));
+    };
+    window.addEventListener('moalog:stage2-toggled', handleToggleEvent);
+    return () => window.removeEventListener('moalog:stage2-toggled', handleToggleEvent);
+  }, []);
+
   if (!isOpen) return null;
 
   const hideFromRankingOn = Boolean(userStats?.hideFromRanking);
-  const masterMapAlertOn = Boolean(userStats?.pushDiscoveryAlerts);
+  const masterNotifSummary =
+    userStats?.masterAlertsEnabled === false
+      ? '전체 꺼짐'
+      : userStats?.pushDiscoveryAlerts === false
+      ? '탐험맵 알림 꺼짐'
+      : '켜짐';
+  const privacySummary =
+    userStats?.captureRecordsPublic === false || userStats?.badgeHistoryPublic === false
+      ? '일부 비공개'
+      : '전체 공개';
 
   const renderToggle = (isOn: boolean, onClick: () => void, ariaLabel: string) => (
     <button
@@ -4558,7 +4742,30 @@ export const MapSettingsModal: React.FC<MapSettingsModalProps> = ({
             </div>
           ) : (
             <div className="p-4 overflow-y-auto space-y-5 flex-1 scrollbar-none">
-              {/* 기본 · 알림 */}
+              {/* 2단계 기능 미리 체험하기 */}
+              <div className="space-y-2">
+                <h4 className="text-xs font-semibold text-[#8c948a] px-1">🚀 출시 단계 · 개발자 설정</h4>
+                <div className="bg-white rounded-2xl border border-[#e6e9e5] p-4 flex items-center justify-between gap-3">
+                  <div>
+                    <span className="text-[15px] font-semibold text-[#202320] block">2단계 기능 전체 켜기 (미리 체험)</span>
+                    <span className="text-xs text-[#626961] mt-0.5 block">
+                      커뮤니티(메모·댓글·하트), 탐험 랭킹, 친구 초대 기능을 즉시 활성화해요
+                    </span>
+                  </div>
+                  {renderToggle(
+                    stage2Preview,
+                    () => {
+                      const next = !stage2Preview;
+                      setStage2PreviewMode(next);
+                      setStage2Preview(next);
+                      onShowToast?.(next ? '2단계 기능 미리 체험 모드가 켜졌습니다!' : '1단계 출시 모드로 돌아왔습니다.');
+                    },
+                    '2단계 기능 미리 체험'
+                  )}
+                </div>
+              </div>
+
+              {/* 위치 · 통합 알림 */}
               <div className="space-y-2">
                 <h4 className="text-xs font-semibold text-[#8c948a] px-1">위치 · 알림</h4>
                 <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f4f5f4]">
@@ -4579,47 +4786,105 @@ export const MapSettingsModal: React.FC<MapSettingsModalProps> = ({
                     </span>
                   </button>
 
-                  <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onOpenNotificationSettings) {
+                        onClose();
+                        onOpenNotificationSettings();
+                      } else {
+                        onTogglePushDiscoveryAlerts?.();
+                      }
+                    }}
+                    className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fbfbfb] transition-colors cursor-pointer"
+                  >
                     <div>
-                      <span className="text-[15px] font-semibold text-[#202320] block">탐험맵 알림</span>
+                      <span className="text-[15px] font-semibold text-[#202320] block">알림 설정</span>
                       <span className="text-xs text-[#626961] mt-0.5 block">
-                        {showCommunity ? '댓글·하트 및 주변 새 기록 안내' : '주변 새 생태 기록 안내'}
+                        기기 권한 · 도감 · 탐험맵 세부 알림 관리
                       </span>
                     </div>
-                    {renderToggle(
-                      masterMapAlertOn,
-                      () => {
-                        onTogglePushDiscoveryAlerts?.();
-                        onShowToast?.(masterMapAlertOn ? '탐험맵 알림이 꺼졌습니다' : '탐험맵 알림이 켜졌습니다');
-                      },
-                      '탐험맵 알림'
-                    )}
-                  </div>
+                    <span className="text-[13px] font-semibold text-[#626961] flex items-center gap-1 whitespace-nowrap">
+                      {masterNotifSummary}
+                      <ChevronRight className="w-4 h-4 text-[#8c948a]" />
+                    </span>
+                  </button>
                 </div>
               </div>
 
-              {/* 커뮤니티 · 안전 */}
-              {showCommunity && (
-                <div className="space-y-2 pb-2">
-                  <h4 className="text-xs font-semibold text-[#8c948a] px-1">커뮤니티</h4>
-                  <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f4f5f4]">
-                    <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+              {/* 공개 · 위치 보호 · 안전 */}
+              <div className="space-y-2 pb-2">
+                <h4 className="text-xs font-semibold text-[#8c948a] px-1">공개 · 안전</h4>
+                <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f4f5f4]">
+                  <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-[15px] font-semibold text-[#202320] block">정확한 발견 위치 숨기기</span>
+                      <span className="text-xs text-[#626961] mt-0.5 block">
+                        지도에 내 발견 좌표를 약 2km 반경으로 보호해 표시해요
+                      </span>
+                    </div>
+                    {renderToggle(
+                      hideProtectedLocations,
+                      () => {
+                        onToggleHideProtected?.();
+                        onShowToast?.(hideProtectedLocations ? '위치 보호가 해제되었습니다' : '정확한 위치가 보호됩니다');
+                      },
+                      '정확한 발견 위치 숨기기'
+                    )}
+                  </div>
+
+                  {onOpenPrivacySettings && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenPrivacySettings();
+                      }}
+                      className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fbfbfb] transition-colors cursor-pointer"
+                    >
                       <div>
-                        <span className="text-[15px] font-semibold text-[#202320] block">랭킹에서 숨기기</span>
+                        <span className="text-[15px] font-semibold text-[#202320] block">포착 기록 · 뱃지 공개 설정</span>
                         <span className="text-xs text-[#626961] mt-0.5 block">
-                          탐험 랭킹에 내 이름을 노출하지 않아요
+                          내 기록과 획득 뱃지의 다른 탐험가 공개 범위
                         </span>
                       </div>
-                      {renderToggle(
+                      <span className="text-[13px] font-semibold text-[#626961] flex items-center gap-1 whitespace-nowrap">
+                        {privacySummary}
+                        <ChevronRight className="w-4 h-4 text-[#8c948a]" />
+                      </span>
+                    </button>
+                  )}
+
+                  <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <span className="text-[15px] font-semibold text-[#202320] block">
+                        랭킹에서 숨기기{!showCommunity ? ' · 준비 중' : ''}
+                      </span>
+                      <span className="text-xs text-[#626961] mt-0.5 block">
+                        탐험 랭킹에 내 이름을 노출하지 않아요
+                      </span>
+                    </div>
+                    {showCommunity ? (
+                      renderToggle(
                         hideFromRankingOn,
                         () => {
                           onUpdateStats?.({ hideFromRanking: !hideFromRankingOn });
                           onShowToast?.('설정이 저장되었습니다');
                         },
                         '랭킹에서 숨기기'
-                      )}
-                    </div>
+                      )
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onRequireSoonOpen?.('ranking')}
+                        className="px-3 py-1.5 rounded-xl bg-[#f4f5f4] text-[12px] font-bold text-[#626961] shrink-0 cursor-pointer"
+                      >
+                        안내
+                      </button>
+                    )}
+                  </div>
 
+                  {showCommunity && (
                     <button
                       type="button"
                       onClick={() => setIsBlockedSubView(true)}
@@ -4631,9 +4896,9 @@ export const MapSettingsModal: React.FC<MapSettingsModalProps> = ({
                         <ChevronRight className="w-4 h-4 text-[#8c948a]" />
                       </span>
                     </button>
-                  </div>
+                  )}
                 </div>
-              )}
+              </div>
             </div>
           )}
         </motion.div>
@@ -4668,7 +4933,7 @@ export const ExplorerRankingModal: React.FC<ExplorerRankingModalProps> = ({
 }) => {
   if (!isOpen) return null;
 
-  const { under14, showCommunity } = getUnder14DesignFlags(userAccount);
+  const { under14, communityActive } = getAppFeatureFlags(userAccount);
   const myExp = Math.max(userStats?.exp || 0, collectedCount * NEW_SPECIES_XP_REWARD);
   const myLevel = getLevelFromXp(myExp);
   const myTitle = getTitleAdjectiveForLevel(myLevel);
@@ -4684,7 +4949,7 @@ export const ExplorerRankingModal: React.FC<ExplorerRankingModalProps> = ({
       level: EXPLORER_LEVEL_RANKING_SEED[p.id] || Math.max(3, Math.floor(p.speciesCount / 3)),
       isMe: false,
     })),
-    ...(showCommunity && !userStats?.hideFromRanking && userAccount?.isLoggedIn
+    ...(communityActive && !userStats?.hideFromRanking && userAccount?.isLoggedIn
       ? [
           {
             id: 'me',
@@ -4751,7 +5016,7 @@ export const ExplorerRankingModal: React.FC<ExplorerRankingModalProps> = ({
               </div>
             ) : (
               <div className="p-4 rounded-2xl bg-white border border-[#e6e9e5] text-xs text-[#626961]">
-                로그인하면 내 도감 순위도 함께 집계돼요. 탐험가를 누르면 공개 도감을 구경할 수 있어요.
+                로그인하면 내 도감 순위도 함께 집계돼요. 탐험가를 누르면 공개 메모와 뱃지를 구경할 수 있어요.
               </div>
             )}
 
@@ -4845,6 +5110,7 @@ export const MapMenuDrawerModal: React.FC<MapMenuDrawerModalProps> = ({
 }) => {
   if (!isOpen) return null;
 
+  const { communityActive, rankingActive } = getAppFeatureFlags(userAccount);
   const myExp = Math.max(userStats?.exp || 0, collectedCount * NEW_SPECIES_XP_REWARD);
   const myLevel = getLevelFromXp(myExp);
   const myTitle = getTitleAdjectiveForLevel(myLevel);
@@ -4866,14 +5132,14 @@ export const MapMenuDrawerModal: React.FC<MapMenuDrawerModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="w-10 h-10 rounded-full bg-[#f4f5f4] hover:bg-[#e6e9e5] flex items-center justify-center text-[#202320] cursor-pointer"
+              className="w-11 h-11 rounded-full bg-[#f4f5f4] hover:bg-[#e6e9e5] flex items-center justify-center text-[#202320] cursor-pointer"
               aria-label="탐험 메뉴 닫기"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-4 space-y-5 scrollbar-none">
+          <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-5 scrollbar-none">
             {/* User Profile Card */}
             <div className="p-4 rounded-2xl bg-white border border-[#e6e9e5] shadow-2xs space-y-3">
               <div className="flex items-center gap-3">
@@ -4941,10 +5207,19 @@ export const MapMenuDrawerModal: React.FC<MapMenuDrawerModalProps> = ({
                     <Heart className="w-4 h-4 text-[#202320]" />
                     <span className="text-[14px] font-bold text-[#202320]">좋아요한 메모</span>
                   </div>
-                  <span className="text-xs text-[#8c948a] flex items-center gap-1 tabular-nums">
-                    {likedMemosCount}개
-                    <ChevronRight className="w-4 h-4" />
-                  </span>
+                  {communityActive ? (
+                    <span className="text-xs text-[#8c948a] flex items-center gap-1 tabular-nums">
+                      {likedMemosCount}개
+                      <ChevronRight className="w-4 h-4" />
+                    </span>
+                  ) : (
+                    <span className="flex items-center gap-1.5">
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#f4fbdd] text-[#6d8911] border border-[#c4eb43]">
+                        곧 열려요
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-[#8c948a]" />
+                    </span>
+                  )}
                 </button>
 
                 <button
@@ -4959,7 +5234,16 @@ export const MapMenuDrawerModal: React.FC<MapMenuDrawerModalProps> = ({
                     <Trophy className="w-4 h-4 text-[#202320]" />
                     <span className="text-[14px] font-bold text-[#202320]">탐험 랭킹</span>
                   </div>
-                  <ChevronRight className="w-4 h-4 text-[#8c948a]" />
+                  {rankingActive ? (
+                    <ChevronRight className="w-4 h-4 text-[#8c948a]" />
+                  ) : (
+                    <span className="flex items-center gap-1.5">
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#f4fbdd] text-[#6d8911] border border-[#c4eb43]">
+                        곧 열려요
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-[#8c948a]" />
+                    </span>
+                  )}
                 </button>
 
                 <button

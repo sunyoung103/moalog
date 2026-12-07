@@ -19,6 +19,7 @@ import {
   LAUNCH_REFERRAL_MAX_INVITES,
   normalizeReferralCode,
 } from '../utils/referralEvent';
+import { getAppFeatureFlags, SOON_OPEN_CONTENT } from '../utils/launchPolicy';
 
 interface InviteEventModalProps {
   isOpen: boolean;
@@ -46,6 +47,64 @@ export const InviteEventModal: React.FC<InviteEventModalProps> = ({
   const [copiedCode, setCopiedCode] = useState(false);
 
   if (!isOpen) return null;
+
+  const { friendInviteActive } = getAppFeatureFlags(userAccount);
+
+  if (!friendInviteActive) {
+    const content = SOON_OPEN_CONTENT.friend_invite;
+    return (
+      <AnimatePresence>
+        <div
+          className="fixed inset-0 z-[95] bg-black/50 backdrop-blur-xs flex flex-col justify-end sm:justify-center items-center p-0 sm:p-4 select-none"
+          onClick={onClose}
+        >
+          <motion.div
+            initial={{ y: '100%', opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: '100%', opacity: 0 }}
+            transition={{ type: 'spring', damping: 28, stiffness: 310 }}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-t-[28px] sm:rounded-[28px] max-w-sm w-full px-6 pt-3 pb-7 shadow-2xl border border-[#e6e9e5] space-y-5 text-center relative"
+          >
+            <div className="w-9 h-1 rounded-full bg-[#d2d7d1] mx-auto mb-1 sm:hidden" />
+            <button
+              type="button"
+              onClick={onClose}
+              className="absolute top-3.5 right-3.5 w-11 h-11 rounded-full bg-[#f4f5f4] hover:bg-[#e6e9e5] text-[#202320] flex items-center justify-center cursor-pointer"
+              aria-label="닫기"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#f4fbdd] border border-[#c4eb43] text-[#6d8911] text-xs font-bold">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{content.badgeLabel}</span>
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-[19px] font-bold text-[#202320] tracking-tight">
+                {content.title}
+              </h3>
+              <p className="text-[13px] text-[#555c54] leading-relaxed break-keep">
+                {content.description}
+              </p>
+              <p className="text-[12px] text-[#8c948a] leading-relaxed break-keep">
+                {content.subNote}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full h-13 bg-black hover:bg-[#202320] text-white text-[15px] font-bold rounded-2xl transition-colors cursor-pointer"
+            >
+              확인
+            </button>
+          </motion.div>
+        </div>
+      </AnimatePresence>
+    );
+  }
 
   const myCode = getOrCreateReferralCode(userStats, userAccount);
   const shareUrl = buildInviteShareUrl(myCode);

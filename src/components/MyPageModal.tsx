@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { UserStats, NaturalistPersona, Specimen, UserAccount } from '../types';
+import { UserStats, Specimen, UserAccount, NaturalistPersona } from '../types';
 import { NATURALIST_PERSONAS } from '../data/hotspots';
 import {
   X,
@@ -15,7 +15,8 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { SUPPORTED_LANGUAGES, formatSpeciesDisplayName } from '../utils/speciesNameHelper';
-import { getTitleAdjectiveForLevel, getUnder14DesignFlags } from '../utils/levelPolicy';
+import { getTitleAdjectiveForLevel } from '../utils/levelPolicy';
+import { getAppFeatureFlags } from '../utils/launchPolicy';
 import { getFreeSlotSummary } from '../utils/referralEvent';
 import { getExplorerTitleInfo } from '../utils/explorerTitles';
 import { PersonaBadgeIcon } from './PersonaBadgeIcon';
@@ -41,6 +42,7 @@ interface MyPageModalProps {
   onOpenMapSettings?: () => void;
   onLogout?: () => void;
   onDeleteAccount?: () => void;
+  initialSubPage?: 'main' | 'notifications' | 'privacy';
 }
 
 export const MyPageModal: React.FC<MyPageModalProps> = ({
@@ -61,11 +63,22 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
   onOpenMapSettings,
   onLogout,
   onDeleteAccount,
+  initialSubPage = 'main',
 }) => {
-  const [isPersonaSubPageOpen, setIsPersonaSubPageOpen] = useState(false);
   const [isTitleSubPageOpen, setIsTitleSubPageOpen] = useState(false);
-  const [pendingTitleId, setPendingTitleId] = useState<string>(userStats.selectedTitleId || 'default');
+  const [pendingPersona, setPendingPersona] = useState<NaturalistPersona>(userStats.persona || 'general');
   const [isLanguageSubPageOpen, setIsLanguageSubPageOpen] = useState(false);
+  const [isNotificationSubPageOpen, setIsNotificationSubPageOpen] = useState(
+    initialSubPage === 'notifications'
+  );
+  const [isPrivacySubPageOpen, setIsPrivacySubPageOpen] = useState(
+    initialSubPage === 'privacy'
+  );
+  const [isUnitSubPageOpen, setIsUnitSubPageOpen] = useState(false);
+  const [deviceNotifPermission, setDeviceNotifPermission] = useState<'granted' | 'denied' | 'default' | 'unsupported'>(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+    return window.Notification.permission;
+  });
   const [isDataSourcesOpen, setIsDataSourcesOpen] = useState(false);
   const [isConfirmAdultTransitionOpen, setIsConfirmAdultTransitionOpen] = useState(false);
   const [adultTransitionStep, setAdultTransitionStep] = useState<'confirm' | 'reconsent'>('confirm');
@@ -89,14 +102,109 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
   const nextTierLevel =
     titleInfo.currentLevel < 5 ? 5 : titleInfo.currentLevel < 10 ? 10 : titleInfo.currentLevel < 20 ? 20 : titleInfo.currentLevel < 30 ? 30 : null;
   const nextTierAdj = nextTierLevel ? getTitleAdjectiveForLevel(nextTierLevel) : null;
-  const { under14: isUnder14 } = getUnder14DesignFlags(userAccount);
+  const { under14: isUnder14, communityActive, friendInviteActive } = getAppFeatureFlags(userAccount);
   const slotSummary = getFreeSlotSummary(userStats, collectedCount);
 
+  const masterAlertsOn = userStats.masterAlertsEnabled !== false;
+  const marketingAlertsOn = Boolean(userStats.marketingAlertsEnabled);
+  const marketingDateLabel = userStats.marketingConsentUpdatedAt || '2026.12.06.';
   const questAlertOn = userStats.questAlertsEnabled !== false;
   const captureBadgeAlertOn = userStats.captureBadgeAlertsEnabled !== false;
+  const badgePromoteAlertOn = userStats.mapSettings?.notifyBadge !== false;
+  const liveActivityAlertOn = userStats.liveActivityAlertsEnabled !== false;
+  const mapNearbyAlertOn = userStats.pushDiscoveryAlerts !== false;
+  const mapCommentAlertOn = userStats.mapSettings?.notifyComment !== false;
+  const mapLikeAlertOn = userStats.mapSettings?.notifyLike !== false;
+  const mapReplyAlertOn = Boolean(userStats.mapSettings?.notifyReply);
+
+  const captureRecordsPublicOn = userStats.captureRecordsPublic !== false;
+  const badgeHistoryPublicOn = userStats.badgeHistoryPublic !== false;
+  const rankingPublicOn = !isUnder14 && !userStats.hideFromRanking;
+  const hideExactLocationOn = userStats.mapSettings?.hideExactLocation !== false;
+
   const soundOn = userStats.soundEnabled !== false;
   const hapticsOn = userStats.hapticsEnabled !== false;
-  const saveToDeviceOn = Boolean(userStats.saveCapturedPhotosToDevice);
+  const unitSystem = userStats.unitSystem || 'metric';
+
+  const notifFlags = [
+    captureBadgeAlertOn,
+    badgePromoteAlertOn,
+    questAlertOn,
+    liveActivityAlertOn,
+    mapNearbyAlertOn,
+    ...(communityActive ? [mapCommentAlertOn, mapLikeAlertOn, mapReplyAlertOn] : []),
+  ];
+  const notifSummary = !masterAlertsOn
+    ? '꺼짐'
+    : notifFlags.every(Boolean)
+    ? '켜짐'
+    : notifFlags.some(Boolean)
+    ? '일부 켜짐'
+    : '꺼짐';
+
+  const privacyFlags = [captureRecordsPublicOn, badgeHistoryPublicOn, rankingPublicOn];
+  const privacySummary = privacyFlags.every(Boolean)
+    ? '전체 공개'
+    : privacyFlags.some(Boolean)
+    ? '일부 비공개'
+    : '모두 비공개';
+
+  const mapSettingsSummary = hideExactLocationOn ? '위치 보호 켜짐' : '위치 보호 꺼짐';
+
+  React.useEffect(() => {
+    setIsNotificationSubPageOpen(initialSubPage === 'notifications');
+    setIsPrivacySubPageOpen(initialSubPage === 'privacy');
+  }, [initialSubPage]);
+
+  const updateMapSettingsPatch = (patch: NonNullable<UserStats['mapSettings']>) => {
+    onUpdateStats({
+      mapSettings: {
+        defaultVisibility: 'public',
+        hideExactLocation: true,
+        ...(userStats.mapSettings || {}),
+        ...patch,
+      },
+    });
+  };
+
+  const refreshDeviceNotificationPermission = () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setDeviceNotifPermission('unsupported');
+      onShowToast('이 기기·브라우저에서는 앱 내 알림으로 안내됩니다.');
+      return;
+    }
+    const perm = window.Notification.permission;
+    setDeviceNotifPermission(perm);
+    if (perm === 'granted') {
+      onUpdateStats({ masterAlertsEnabled: true });
+      onShowToast('기기 알림이 허용되어 있습니다.');
+    } else if (perm === 'denied') {
+      onShowToast('브라우저 알림이 차단되어 있어 앱 내 알림으로 설정할 수 있어요.');
+    } else {
+      onShowToast('알림 권한 상태를 새로고침했습니다.');
+    }
+  };
+
+  const handleRequestDeviceNotifications = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setDeviceNotifPermission('unsupported');
+      onShowToast('현재 환경에서는 앱 내 알림 배너로 받아볼 수 있어요.');
+      return;
+    }
+    try {
+      const result = await window.Notification.requestPermission();
+      setDeviceNotifPermission(result);
+      if (result === 'granted') {
+        onUpdateStats({ masterAlertsEnabled: true });
+        onShowToast('기기 알림이 켜졌습니다.');
+      } else {
+        onShowToast('기기 권한이 차단되어 있어 앱 내 알림만 사용합니다.');
+      }
+    } catch {
+      setDeviceNotifPermission('denied');
+      onShowToast('브라우저 설정을 열 수 없어 앱 내 알림으로 유지됩니다.');
+    }
+  };
 
   const deletedSpecimens = useMemo(() => (specimens || []).filter((s) => s.isDeleted), [specimens]);
 
@@ -104,12 +212,6 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
     onUpdateStats({ isProUser: false, planType: 'free' });
     setIsCancelModalOpen(false);
     onShowToast('구독이 해지되었습니다. 무료 플랜으로 전환되었습니다.');
-  };
-
-  const handleSelectPersona = (p: NaturalistPersona) => {
-    onUpdateStats({ persona: p });
-    onShowToast(`탐험가 유형이 '${NATURALIST_PERSONAS[p].title}'(으)로 변경되었습니다`);
-    setIsPersonaSubPageOpen(false);
   };
 
   const renderToggle = (isOn: boolean, onClick: () => void, ariaLabel: string) => (
@@ -133,71 +235,8 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
     >
       <div className="max-w-xl w-full h-full sm:h-[88vh] bg-[#fbfbfb] sm:rounded-[28px] sm:border sm:border-[#e6e9e5] sm:shadow-2xl flex flex-col overflow-hidden">
         <AnimatePresence mode="wait">
-          {/* ================= [SUB-PAGE] Persona Selection ================= */}
-          {isPersonaSubPageOpen ? (
-            <motion.div
-              key="persona-subpage"
-              initial={{ x: 24, opacity: 0 }}
-              animate={{ x: 0, opacity: 1 }}
-              exit={{ x: -24, opacity: 0 }}
-              transition={{ duration: 0.16 }}
-              className="flex flex-col h-full flex-1 overflow-hidden px-4 pt-3 pb-6"
-            >
-              <div className="flex items-center justify-between pb-3 shrink-0 border-b border-[#efefef]">
-                <button
-                  type="button"
-                  onClick={() => setIsPersonaSubPageOpen(false)}
-                  className="w-11 h-11 rounded-full bg-white border border-[#e6e9e5] text-[#202320] flex items-center justify-center cursor-pointer"
-                  aria-label="뒤로"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                </button>
-                <span className="text-[16px] font-bold text-[#202320]">탐험가 유형</span>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="w-11 h-11 rounded-full bg-white border border-[#e6e9e5] text-[#202320] flex items-center justify-center cursor-pointer"
-                  aria-label="닫기"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="py-3 space-y-2.5 flex-1 overflow-y-auto scrollbar-none">
-                <p className="text-[13px] text-[#626961] px-1">
-                  선택한 유형에 맞춰 도감 및 탐험맵 추천이 구성됩니다.
-                </p>
-
-                {(Object.values(NATURALIST_PERSONAS) as any[]).map((persona) => {
-                  const isSelected = currentPersonaKey === persona.id;
-                  return (
-                    <button
-                      key={persona.id}
-                      type="button"
-                      onClick={() => handleSelectPersona(persona.id as NaturalistPersona)}
-                      className={`w-full min-h-[68px] p-4 rounded-2xl text-left flex items-center justify-between transition-colors cursor-pointer bg-white ${
-                        isSelected ? 'border-2 border-black' : 'border border-[#e6e9e5] hover:bg-[#fbfbfb]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0 pr-2">
-                        <PersonaBadgeIcon persona={persona.id as NaturalistPersona} size="md" />
-                        <div className="min-w-0">
-                          <span className="text-[15px] font-bold text-[#202320] block">{persona.title}</span>
-                          <p className="text-[12px] text-[#626961] mt-0.5 line-clamp-1">{persona.description}</p>
-                        </div>
-                      </div>
-                      <span
-                        className={`w-5 h-5 rounded-full shrink-0 ${
-                          isSelected ? 'border-[6px] border-black bg-white' : 'border-2 border-[#d2d7d1]'
-                        }`}
-                      />
-                    </button>
-                  );
-                })}
-              </div>
-            </motion.div>
-          ) : isTitleSubPageOpen ? (
-            /* ================= [SUB-PAGE] 내 칭호 ================= */
+          {/* ================= [SUB-PAGE] 내 칭호 · 탐험가 유형 ================= */}
+          {isTitleSubPageOpen ? (
             <motion.div
               key="title-subpage"
               initial={{ x: 24, opacity: 0 }}
@@ -215,7 +254,7 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                 >
                   <ArrowLeft className="w-4 h-4" />
                 </button>
-                <span className="text-[16px] font-bold text-[#202320]">내 칭호</span>
+                <span className="text-[16px] font-bold text-[#202320]">내 칭호 · 유형</span>
                 <button
                   type="button"
                   onClick={onClose}
@@ -227,14 +266,7 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
               </div>
 
               <div className="py-3 space-y-5 flex-1 overflow-y-auto scrollbar-none">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsTitleSubPageOpen(false);
-                    setIsPersonaSubPageOpen(true);
-                  }}
-                  className="w-full bg-white rounded-2xl border border-[#e6e9e5] p-4 flex items-center justify-between text-left hover:bg-[#fbfbfb] transition-colors cursor-pointer"
-                >
+                <div className="w-full bg-white rounded-2xl border border-[#e6e9e5] p-4 flex items-center justify-between text-left">
                   <div className="min-w-0 pr-2">
                     <div className="flex items-center gap-2 text-[15px] font-bold text-[#202320]">
                       <span className="truncate">{titleInfo.activeTitle}</span>
@@ -247,28 +279,36 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                         : '최고 등급 칭호 구간에 도달했어요'}
                     </p>
                   </div>
-                  <ChevronRight className="w-4 h-4 text-[#8c948a] shrink-0" />
-                </button>
+                </div>
 
                 <div className="space-y-2">
-                  <h3 className="text-xs font-semibold text-[#8c948a] px-1">표시할 칭호</h3>
+                  <div className="px-1">
+                    <h3 className="text-xs font-semibold text-[#8c948a]">탐험가 유형</h3>
+                    <p className="text-[11px] text-[#8c948a] mt-0.5">
+                      칭호 수식어는 레벨에 따라 자동으로 정해지며, 유형은 언제든 바꿀 수 있어요
+                    </p>
+                  </div>
                   <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f4f5f4] overflow-hidden">
-                    {[titleInfo.defaultOption, ...(titleInfo.personaOptions || []), ...titleInfo.unlockedHidden].map((opt) => {
-                      const isSelected = pendingTitleId === opt.id;
+                    {(Object.entries(NATURALIST_PERSONAS) as Array<[NaturalistPersona, typeof NATURALIST_PERSONAS[NaturalistPersona]]>).map(([key, p]) => {
+                      const isSelected = pendingPersona === key;
+                      const previewTitle = `${getTitleAdjectiveForLevel(titleInfo.currentLevel)} ${p.title}`;
                       return (
                         <button
-                          key={opt.id}
+                          key={key}
                           type="button"
-                          onClick={() => setPendingTitleId(opt.id)}
+                          onClick={() => setPendingPersona(key)}
                           className="w-full min-h-[60px] px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fbfbfb] transition-colors cursor-pointer"
                         >
-                          <div className="min-w-0 pr-3">
-                            <span className="text-[15px] font-bold text-[#202320] block truncate">
-                              {opt.title}
-                            </span>
-                            <span className="text-[12px] text-[#626961] mt-0.5 block">
-                              {opt.subtitle}
-                            </span>
+                          <div className="flex items-center gap-3 min-w-0 pr-3">
+                            <PersonaBadgeIcon persona={key} size="sm" />
+                            <div className="min-w-0">
+                              <span className="text-[15px] font-bold text-[#202320] block truncate">
+                                {previewTitle}
+                              </span>
+                              <span className="text-[12px] text-[#626961] mt-0.5 block truncate">
+                                {p.description}
+                              </span>
+                            </div>
                           </div>
                           <span
                             className={`w-5 h-5 rounded-full shrink-0 ${
@@ -278,20 +318,6 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                         </button>
                       );
                     })}
-
-                    {titleInfo.lockedHiddenCount > 0 && (
-                      <div className="w-full px-4 py-4 flex items-center justify-between text-left opacity-60">
-                        <div className="min-w-0 pr-3">
-                          <span className="text-[15px] font-bold text-[#626961] block tabular-nums">
-                            숨겨진 칭호 {titleInfo.lockedHiddenCount}개
-                          </span>
-                          <span className="text-[12px] text-[#8c948a] mt-0.5 block">
-                            탐험 기록을 쌓으면 조건이 열려요
-                          </span>
-                        </div>
-                        <span className="w-5 h-5 rounded-full border-2 border-[#e6e9e5] shrink-0" />
-                      </div>
-                    )}
                   </div>
                 </div>
               </div>
@@ -300,13 +326,13 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    onUpdateStats({ selectedTitleId: pendingTitleId });
-                    onShowToast('표시할 칭호가 변경되었어요');
+                    onUpdateStats({ persona: pendingPersona, selectedTitleId: 'default' });
+                    onShowToast('탐험가 유형과 칭호가 변경되었어요');
                     setIsTitleSubPageOpen(false);
                   }}
                   className="w-full h-13 bg-black hover:bg-[#202320] text-white font-bold text-[15px] rounded-2xl transition-colors cursor-pointer"
                 >
-                  이 칭호로 적용하기
+                  {getTitleAdjectiveForLevel(titleInfo.currentLevel)} {NATURALIST_PERSONAS[pendingPersona]?.title}로 적용
                 </button>
               </div>
             </motion.div>
@@ -345,8 +371,8 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                 <div className="p-4 rounded-2xl bg-[#f4fbdd] border border-[#dce8b0] space-y-3">
                   <div className="flex items-center justify-between">
                     <div>
-                      <p className="text-[13px] font-bold text-[#202320]">실시간 다국어 도감 미리보기</p>
-                      <p className="text-[11px] text-[#626961] mt-0.5">선택한 언어로 생물 이름이 표시됩니다</p>
+                      <p className="text-[13px] font-bold text-[#202320]">앱 전체 · 도감 자동 번역</p>
+                      <p className="text-[11px] text-[#626961] mt-0.5">선택한 언어로 앱 메뉴와 생물 정보가 자동 번역됩니다</p>
                     </div>
                     <button
                       type="button"
@@ -396,7 +422,7 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                         <div className="flex items-center gap-2.5 min-w-0">
                           <span className="text-lg shrink-0">{lang.flag}</span>
                           <div className="min-w-0">
-                            <p className="text-[13px] font-bold truncate leading-tight">{lang.nativeLabel}</p>
+                            <p translate="no" className="notranslate text-[13px] font-bold truncate leading-tight">{lang.nativeLabel}</p>
                             <p className={`text-[11px] truncate ${isSelected ? 'text-white/70' : 'text-[#626961]'}`}>
                               {lang.label}
                             </p>
@@ -492,7 +518,34 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                   </div>
                 </div>
 
-                <div className="space-y-2 pt-2">
+                <div className="space-y-3 pt-2">
+                  <div className="bg-white rounded-2xl p-4 border border-[#e6e9e5] space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[13px] font-bold text-[#202320]">추가 계정 연동</span>
+                      <span className="text-[11px] text-[#8c948a]">소셜 및 이메일 계정 통합</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onShowToast?.('Google 계정이 추가로 연동되었습니다.');
+                        }}
+                        className="h-10 px-3 rounded-xl bg-[#f4f5f4] hover:bg-[#eaeedb] text-[12px] font-bold text-[#202320] flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <span>🌐 Google 연동</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onShowToast?.('Apple ID가 추가로 연동되었습니다.');
+                        }}
+                        className="h-10 px-3 rounded-xl bg-[#f4f5f4] hover:bg-[#eaeedb] text-[12px] font-bold text-[#202320] flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <span>🍎 Apple 연동</span>
+                      </button>
+                    </div>
+                  </div>
+
                   {onLogout && (
                     <button
                       type="button"
@@ -698,6 +751,483 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                 )}
               </div>
             </motion.div>
+          ) : isNotificationSubPageOpen ? (
+            /* ================= [SUB-PAGE] 통합 알림 설정 ================= */
+            <motion.div
+              key="notifications-subpage"
+              initial={{ x: 24, opacity: 0 }}
+              animate={{ x: 0, opacity: 1 }}
+              exit={{ x: -24, opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="flex flex-col h-full flex-1 overflow-hidden px-4 pt-3 pb-6"
+            >
+              <div className="flex items-center justify-between pb-3 shrink-0 border-b border-[#efefef]">
+                <button
+                  type="button"
+                  onClick={() => setIsNotificationSubPageOpen(false)}
+                  className="w-11 h-11 rounded-full bg-white border border-[#e6e9e5] text-[#202320] flex items-center justify-center cursor-pointer"
+                  aria-label="뒤로"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+                <span className="text-[16px] font-bold text-[#202320]">알림</span>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="w-11 h-11 rounded-full bg-white border border-[#e6e9e5] text-[#202320] flex items-center justify-center cursor-pointer"
+                  aria-label="닫기"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="py-4 space-y-6 flex-1 overflow-y-auto scrollbar-none">
+                {/* 기기 알림 권한 안내 배너 (허용되지 않았을 때만 표시) */}
+                {deviceNotifPermission !== 'granted' && (
+                  <div className="p-4 rounded-2xl bg-white border border-[#e6e9e5] text-center space-y-3">
+                    <div className="space-y-1">
+                      <p className="text-[15px] font-bold text-[#202320]">
+                        기기 알림을 켜고 빠르게 소식을 받아보세요!
+                      </p>
+                      <p className="text-[12px] text-[#626961] leading-relaxed">
+                        {deviceNotifPermission === 'denied'
+                          ? "브라우저 설정에서 알림이 차단되어 있어요. 허용 후 아래 '설정 새로고침'을 눌러주세요."
+                          : "기기에서 설정이 불가한 경우, 아래의 '설정 새로고침'을 눌러 앱 내 알림으로 이용할 수 있어요."}
+                      </p>
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2 max-w-[280px] mx-auto">
+                      <button
+                        type="button"
+                        onClick={handleRequestDeviceNotifications}
+                        className="flex-1 h-11 px-4 rounded-xl bg-black hover:bg-[#202320] text-white text-[13px] font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        기기 알림 켜기
+                      </button>
+                      <button
+                        type="button"
+                        onClick={refreshDeviceNotificationPermission}
+                        className="flex-1 h-11 px-4 rounded-xl bg-[#f4f5f4] hover:bg-[#eaede9] text-[#202320] text-[13px] font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        설정 새로고침
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* 최상단 마스터 알림 블록 */}
+                <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f4f5f4]">
+                  <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <span className="text-[15px] font-semibold text-[#202320] block">이벤트 · 새 소식 푸시</span>
+                      <span className="text-[11.5px] text-[#8c948a] mt-0.5 block tabular-nums">
+                        {marketingAlertsOn
+                          ? '생태 캠페인 · 시즌 업데이트 안내 수신 중'
+                          : `혜택 소식 수신 해제 ${marketingDateLabel}`}
+                      </span>
+                    </div>
+                    {renderToggle(
+                      marketingAlertsOn,
+                      () => {
+                        const next = !marketingAlertsOn;
+                        const today = new Date();
+                        const formatted = `${today.getFullYear()}.${String(today.getMonth() + 1).padStart(
+                          2,
+                          '0'
+                        )}.${String(today.getDate()).padStart(2, '0')}.`;
+                        onUpdateStats({
+                          marketingAlertsEnabled: next,
+                          marketingConsentUpdatedAt: formatted,
+                        });
+                        onShowToast(next ? '이벤트 · 새 소식 알림이 켜졌습니다' : '이벤트 · 새 소식 알림이 해제되었습니다');
+                      },
+                      '이벤트 · 새 소식 푸시'
+                    )}
+                  </div>
+
+                  <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <span className="text-[15px] font-bold text-[#202320] block">알림 받기</span>
+                      <span className="text-[12px] text-[#626961] mt-0.5 block">
+                        끄면 아래 모든 세부 알림이 일시 중단돼요
+                      </span>
+                    </div>
+                    {renderToggle(
+                      masterAlertsOn,
+                      () => {
+                        const next = !masterAlertsOn;
+                        onUpdateStats({ masterAlertsEnabled: next });
+                        onShowToast(next ? '전체 알림이 켜졌습니다' : '전체 알림이 꺼졌습니다');
+                      },
+                      '전체 알림 받기'
+                    )}
+                  </div>
+                </div>
+
+                {!masterAlertsOn && (
+                  <div className="px-4 py-3 rounded-2xl bg-[#f4f5f4] flex items-center justify-between gap-3">
+                    <span className="text-[12.5px] font-medium text-[#626961]">
+                      전체 알림이 꺼져 있어 세부 알림이 일시 중단됐어요.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateStats({ masterAlertsEnabled: true });
+                        onShowToast('전체 알림이 켜졌습니다');
+                      }}
+                      className="text-[12.5px] font-bold text-[#202320] hover:underline shrink-0 cursor-pointer"
+                    >
+                      다시 켜기
+                    </button>
+                  </div>
+                )}
+
+                {/* 세부 알림 카테고리 (전체 알림 OFF 시 일괄 비활성 시각 피드백) */}
+                <div
+                  className={`space-y-5 transition-opacity ${
+                    masterAlertsOn ? 'opacity-100' : 'opacity-45 pointer-events-none'
+                  }`}
+                >
+                  {/* 카테고리 1: 도감 · 포착 */}
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-semibold text-[#8c948a] px-1">도감 · 포착</h3>
+                    <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f4f5f4]">
+                      <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <span className="text-[15px] font-semibold text-[#202320] block">새 생물 포착 · 도감 등록</span>
+                          <span className="text-xs text-[#626961] mt-0.5 block">도감 신규 수집 및 관찰 기록 완료 안내</span>
+                        </div>
+                        {renderToggle(
+                          captureBadgeAlertOn,
+                          () => {
+                            onUpdateStats({ captureBadgeAlertsEnabled: !captureBadgeAlertOn });
+                            onShowToast('알림 설정이 저장되었습니다');
+                          },
+                          '새 생물 포착 · 도감 등록'
+                        )}
+                      </div>
+
+                      <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <span className="text-[15px] font-semibold text-[#202320] block">뱃지 획득 · 칭호 승급</span>
+                          <span className="text-xs text-[#626961] mt-0.5 block">새 뱃지 달성 및 탐험가 레벨업 안내</span>
+                        </div>
+                        {renderToggle(
+                          badgePromoteAlertOn,
+                          () => {
+                            updateMapSettingsPatch({ notifyBadge: !badgePromoteAlertOn });
+                            onShowToast('알림 설정이 저장되었습니다');
+                          },
+                          '뱃지 획득 · 칭호 승급'
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 카테고리 2: 출석 · 퀘스트 */}
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-semibold text-[#8c948a] px-1">출석 · 탐사 리마인드</h3>
+                    <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f4f5f4]">
+                      <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <span className="text-[15px] font-semibold text-[#202320] block">연속 출석 · 퀘스트 알림</span>
+                          <span className="text-xs text-[#626961] mt-0.5 block">연속 탐사 기록 유지 및 오늘의 퀘스트 안내</span>
+                        </div>
+                        {renderToggle(
+                          questAlertOn,
+                          () => {
+                            onUpdateStats({ questAlertsEnabled: !questAlertOn });
+                            onShowToast('알림 설정이 저장되었습니다');
+                          },
+                          '연속 출석 · 퀘스트 알림'
+                        )}
+                      </div>
+
+                      <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <span className="text-[15px] font-semibold text-[#202320] block">실시간 탐사 배너</span>
+                          <span className="text-xs text-[#626961] mt-0.5 block">잠금화면·상단 배너로 탐사 진행 현황 표시</span>
+                        </div>
+                        {renderToggle(
+                          liveActivityAlertOn,
+                          () => {
+                            onUpdateStats({ liveActivityAlertsEnabled: !liveActivityAlertOn });
+                            onShowToast('알림 설정이 저장되었습니다');
+                          },
+                          '실시간 탐사 배너'
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 카테고리 3: 탐험맵 · 커뮤니티 */}
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-semibold text-[#8c948a] px-1">탐험맵 · 커뮤니티</h3>
+                    <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f4f5f4]">
+                      <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <span className="text-[15px] font-semibold text-[#202320] block">주변 새 생태 기록</span>
+                          <span className="text-xs text-[#626961] mt-0.5 block">현재 활동 지역 인근의 새로운 관찰 소식</span>
+                        </div>
+                        {renderToggle(
+                          mapNearbyAlertOn,
+                          () => {
+                            const next = !mapNearbyAlertOn;
+                            onUpdateStats({
+                              pushDiscoveryAlerts: next,
+                              mapSettings: { ...userStats.mapSettings, notifyNearby: next },
+                            });
+                            onShowToast('알림 설정이 저장되었습니다');
+                          },
+                          '주변 새 생태 기록'
+                        )}
+                      </div>
+
+                      <div className={`px-4 py-3.5 flex items-center justify-between gap-3 ${!communityActive ? 'opacity-55' : ''}`}>
+                        <div className="min-w-0">
+                          <span className="text-[15px] font-semibold text-[#202320] block">
+                            내 메모에 댓글{!communityActive ? ' · 준비 중' : ''}
+                          </span>
+                          <span className="text-xs text-[#626961] mt-0.5 block">내 관찰 메모에 달린 새 댓글 알림</span>
+                        </div>
+                        {renderToggle(
+                          mapCommentAlertOn,
+                          () => {
+                            updateMapSettingsPatch({ notifyComment: !mapCommentAlertOn });
+                            onShowToast('알림 설정이 저장되었습니다');
+                          },
+                          '내 메모에 댓글'
+                        )}
+                      </div>
+
+                      <div className={`px-4 py-3.5 flex items-center justify-between gap-3 ${!communityActive ? 'opacity-55' : ''}`}>
+                        <div className="min-w-0">
+                          <span className="text-[15px] font-semibold text-[#202320] block">
+                            내 메모에 하트{!communityActive ? ' · 준비 중' : ''}
+                          </span>
+                          <span className="text-xs text-[#626961] mt-0.5 block">다른 탐험가가 남긴 응원 하트 알림</span>
+                        </div>
+                        {renderToggle(
+                          mapLikeAlertOn,
+                          () => {
+                            updateMapSettingsPatch({ notifyLike: !mapLikeAlertOn });
+                            onShowToast('알림 설정이 저장되었습니다');
+                          },
+                          '내 메모에 하트'
+                        )}
+                      </div>
+
+                      <div className={`px-4 py-3.5 flex items-center justify-between gap-3 ${!communityActive ? 'opacity-55' : ''}`}>
+                        <div className="min-w-0">
+                          <span className="text-[15px] font-semibold text-[#202320] block">
+                            내 댓글에 답글{!communityActive ? ' · 준비 중' : ''}
+                          </span>
+                          <span className="text-xs text-[#626961] mt-0.5 block">내가 작성한 댓글에 달린 답글 알림</span>
+                        </div>
+                        {renderToggle(
+                          mapReplyAlertOn,
+                          () => {
+                            updateMapSettingsPatch({ notifyReply: !mapReplyAlertOn });
+                            onShowToast('알림 설정이 저장되었습니다');
+                          },
+                          '내 댓글에 답글'
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          ) : isPrivacySubPageOpen ? (
+            /* ================= [SUB-PAGE] 공개 설정 ================= */
+            <motion.div
+              key="privacy-subpage"
+              initial={{ x: 24, opacity: 0 }}
+              animate={{ x: 0, opacity: 1 }}
+              exit={{ x: -24, opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="flex flex-col h-full flex-1 overflow-hidden px-4 pt-3 pb-6"
+            >
+              <div className="flex items-center justify-between pb-3 shrink-0 border-b border-[#efefef]">
+                <button
+                  type="button"
+                  onClick={() => setIsPrivacySubPageOpen(false)}
+                  className="w-11 h-11 rounded-full bg-white border border-[#e6e9e5] text-[#202320] flex items-center justify-center cursor-pointer"
+                  aria-label="뒤로"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+                <span className="text-[16px] font-bold text-[#202320]">공개 설정</span>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="w-11 h-11 rounded-full bg-white border border-[#e6e9e5] text-[#202320] flex items-center justify-center cursor-pointer"
+                  aria-label="닫기"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="py-4 space-y-5 flex-1 overflow-y-auto scrollbar-none">
+                <div className="space-y-2">
+                  <h3 className="text-xs font-semibold text-[#8c948a] px-1">프로필 공개 범위</h3>
+                  <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f4f5f4]">
+                    <div className="px-4 py-4 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <span className="text-[15px] font-bold text-[#202320] block">포착 기록</span>
+                        <span className="text-[12px] text-[#626961] mt-1 block leading-relaxed">
+                          끄면 다른 사람에게 내 포착 기록과 수집 종 수가 보이지 않고 나만 볼 수 있어요.
+                        </span>
+                      </div>
+                      {renderToggle(
+                        captureRecordsPublicOn,
+                        () => {
+                          const next = !captureRecordsPublicOn;
+                          onUpdateStats({ captureRecordsPublic: next });
+                          onShowToast(next ? '포착 기록이 공개되었습니다' : '포착 기록이 비공개로 전환되었습니다');
+                        },
+                        '포착 기록 공개'
+                      )}
+                    </div>
+
+                    <div className="px-4 py-4 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <span className="text-[15px] font-bold text-[#202320] block">획득 뱃지</span>
+                        <span className="text-[12px] text-[#626961] mt-1 block leading-relaxed">
+                          끄면 내 프로필의 획득 뱃지 목록이 다른 탐험가에게 보이지 않아요.
+                        </span>
+                      </div>
+                      {renderToggle(
+                        badgeHistoryPublicOn,
+                        () => {
+                          const next = !badgeHistoryPublicOn;
+                          onUpdateStats({ badgeHistoryPublic: next });
+                          onShowToast(next ? '획득 뱃지가 공개되었습니다' : '획득 뱃지가 비공개로 전환되었습니다');
+                        },
+                        '획득 뱃지 공개'
+                      )}
+                    </div>
+
+                    <div className="px-4 py-4 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <span className="text-[15px] font-bold text-[#202320] block">탐험 랭킹</span>
+                        <span className="text-[12px] text-[#626961] mt-1 block leading-relaxed">
+                          {isUnder14
+                            ? '만 14세 미만 계정은 안전 정책상 랭킹에 노출되지 않아요.'
+                            : '끄면 전체 탐험 랭킹 목록에 내 이름과 순위가 표시되지 않아요.'}
+                        </span>
+                      </div>
+                      {renderToggle(
+                        rankingPublicOn,
+                        () => {
+                          if (isUnder14) {
+                            onShowToast('만 14세 미만 보호 정책상 랭킹은 항상 비공개입니다.');
+                            return;
+                          }
+                          const nextHide = rankingPublicOn;
+                          onUpdateStats({ hideFromRanking: nextHide });
+                          onShowToast(nextHide ? '탐험 랭킹에서 내 이름을 숨겼어요' : '탐험 랭킹에 다시 참여합니다');
+                        },
+                        '탐험 랭킹 공개'
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <h3 className="text-xs font-semibold text-[#8c948a] px-1">지도 위치 보호</h3>
+                  <div className="bg-white rounded-2xl border border-[#e6e9e5] px-4 py-4 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <span className="text-[15px] font-bold text-[#202320] block">정확한 발견 위치 숨기기</span>
+                      <span className="text-[12px] text-[#626961] mt-1 block leading-relaxed">
+                        켜면 지도에 메모를 올릴 때 정확한 위치 대신 약 2km 주변 권역으로 표시해요.
+                      </span>
+                    </div>
+                    {renderToggle(
+                      hideExactLocationOn,
+                      () => {
+                        const next = !hideExactLocationOn;
+                        updateMapSettingsPatch({ hideExactLocation: next });
+                        onShowToast(next ? '정확한 위치 보호가 켜졌습니다' : '정확한 위치 보호가 꺼졌습니다');
+                      },
+                      '정확한 발견 위치 숨기기'
+                    )}
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          ) : isUnitSubPageOpen ? (
+            /* ================= [SUB-PAGE] 단위 설정 ================= */
+            <motion.div
+              key="unit-subpage"
+              initial={{ x: 24, opacity: 0 }}
+              animate={{ x: 0, opacity: 1 }}
+              exit={{ x: -24, opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="flex flex-col h-full flex-1 overflow-hidden px-4 pt-3 pb-6"
+            >
+              <div className="flex items-center justify-between pb-3 shrink-0 border-b border-[#efefef]">
+                <button
+                  type="button"
+                  onClick={() => setIsUnitSubPageOpen(false)}
+                  className="w-11 h-11 rounded-full bg-white border border-[#e6e9e5] text-[#202320] flex items-center justify-center cursor-pointer"
+                  aria-label="뒤로"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+                <span className="text-[16px] font-bold text-[#202320]">단위 설정</span>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="w-11 h-11 rounded-full bg-white border border-[#e6e9e5] text-[#202320] flex items-center justify-center cursor-pointer"
+                  aria-label="닫기"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="py-4 space-y-3 flex-1 overflow-y-auto scrollbar-none">
+                <p className="text-[13px] text-[#626961] px-1">
+                  탐험맵 거리와 기상 표시에 적용할 단위를 선택하세요
+                </p>
+                <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f4f5f4] overflow-hidden">
+                  {[
+                    {
+                      id: 'metric' as const,
+                      title: '미터법 (km, m, °C)',
+                      desc: '대한민국·유럽·아시아 등 대부분의 국가 기준',
+                    },
+                    {
+                      id: 'imperial' as const,
+                      title: '야드파운드법 (mi, ft, °F)',
+                      desc: '미국 등 마일·화씨 단위 사용 국가 기준',
+                    },
+                  ].map((opt) => {
+                    const selected = unitSystem === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          onUpdateStats({ unitSystem: opt.id });
+                          onShowToast(`${opt.title}이 적용되었습니다`);
+                        }}
+                        className="w-full min-h-[64px] px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#fbfbfb] cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <span className="text-[15px] font-bold text-[#202320] block">{opt.title}</span>
+                          <span className="text-[12px] text-[#626961] mt-0.5 block">{opt.desc}</span>
+                        </div>
+                        <span
+                          className={`w-5 h-5 rounded-full shrink-0 ${
+                            selected ? 'border-[6px] border-black bg-white' : 'border-2 border-[#d2d7d1]'
+                          }`}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </motion.div>
           ) : (
             /* ================= [MAIN PAGE] 설정 ================= */
             <motion.div
@@ -740,24 +1270,16 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#f4f5f4]">
+                    <div className="pt-2 border-t border-[#f4f5f4]">
                       <button
                         type="button"
                         onClick={() => {
-                          setPendingTitleId(userStats.selectedTitleId || 'default');
+                          setPendingPersona(currentPersonaKey);
                           setIsTitleSubPageOpen(true);
                         }}
-                        className="min-h-[44px] px-3 rounded-xl bg-[#f4f5f4] hover:bg-[#eaede9] text-[13px] font-semibold text-[#202320] flex items-center justify-between transition-colors cursor-pointer"
+                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#f4f5f4] hover:bg-[#eaede9] text-[13px] font-semibold text-[#202320] flex items-center justify-between transition-colors cursor-pointer"
                       >
-                        <span className="truncate">칭호 변경</span>
-                        <ChevronRight className="w-4 h-4 text-[#8c948a] shrink-0" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setIsPersonaSubPageOpen(true)}
-                        className="min-h-[44px] px-3 rounded-xl bg-[#f4f5f4] hover:bg-[#eaede9] text-[13px] font-semibold text-[#202320] flex items-center justify-between transition-colors cursor-pointer"
-                      >
-                        <span className="truncate">탐험가 유형</span>
+                        <span className="truncate">내 칭호 · 유형</span>
                         <ChevronRight className="w-4 h-4 text-[#8c948a] shrink-0" />
                       </button>
                     </div>
@@ -769,7 +1291,11 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                     onClick={() =>
                       userStats.isProUser ? setIsSubManagementSubPageOpen(true) : onOpenSubscriptionModal()
                     }
-                    className="w-full min-h-[58px] bg-white rounded-2xl border border-[#e6e9e5] px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#fbfbfb] transition-colors cursor-pointer"
+                    className={`w-full min-h-[62px] rounded-2xl border px-4 py-3.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                      userStats.isProUser
+                        ? 'bg-gradient-to-r from-[#f7fde8] via-white to-white border-[#c4eb43] hover:bg-[#f4fbdd]/60'
+                        : 'bg-gradient-to-r from-[#f9fded] via-white to-white border-[#d6e7b3] hover:border-[#c4eb43]'
+                    }`}
                   >
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <span className="text-[14px] font-bold text-[#202320] tabular-nums block truncate">
@@ -778,9 +1304,9 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                           : `무료 도감 · ${slotSummary.usedSlots} / ${slotSummary.totalFreeSlots}칸`}
                       </span>
                       {!userStats.isProUser && (
-                        <div className="w-full max-w-[200px] h-1.5 rounded-full bg-[#f0f2ef] overflow-hidden">
+                        <div className="w-full max-w-[200px] h-1.5 rounded-full bg-[#edf1ea] overflow-hidden">
                           <div
-                            className="h-full bg-[#92c611] rounded-full transition-all"
+                            className="h-full bg-[#a7e026] rounded-full transition-all"
                             style={{
                               width: `${Math.min(
                                 100,
@@ -791,56 +1317,71 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                         </div>
                       )}
                     </div>
-                    <span className="text-[13px] text-[#626961] font-semibold flex items-center gap-0.5 shrink-0 whitespace-nowrap">
-                      {userStats.isProUser ? '이용권 관리' : '업그레이드'} <ChevronRight className="w-4 h-4 text-[#8c948a]" />
+                    <span
+                      className={`text-[12px] font-bold flex items-center gap-0.5 shrink-0 whitespace-nowrap ${
+                        userStats.isProUser
+                          ? 'text-[#526b07]'
+                          : 'px-2.5 py-1 rounded-full bg-[#c4eb43] text-[#202320]'
+                      }`}
+                    >
+                      {userStats.isProUser ? '이용권 관리' : 'PRO 열기'}{' '}
+                      <ChevronRight className="w-3.5 h-3.5" />
                     </span>
                   </button>
                 </div>
 
-                {/* 2. 알림 */}
+                {/* 2. 앱 설정 (통합 알림 · 공개 설정 · 언어 · 단위 · 촬영) */}
                 <div className="space-y-2">
-                  <h3 className="text-xs font-semibold text-[#8c948a] px-1">알림</h3>
+                  <h3 className="text-xs font-semibold text-[#8c948a] px-1">앱 설정</h3>
                   <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f4f5f4]">
-                    <div className="px-4 py-3.5 flex items-center justify-between gap-3">
-                      <div>
-                        <span className="text-[15px] font-semibold text-[#202320] block">포착 · 뱃지 알림</span>
-                        <span className="text-xs text-[#626961] mt-0.5 block">
-                          새 생물 등록과 뱃지 획득 안내
-                        </span>
-                      </div>
-                      {renderToggle(
-                        captureBadgeAlertOn,
-                        () => {
-                          onUpdateStats({ captureBadgeAlertsEnabled: !captureBadgeAlertOn });
-                          onShowToast('설정이 저장되었습니다');
-                        },
-                        '포착 · 뱃지 알림'
-                      )}
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsNotificationSubPageOpen(true)}
+                      className="w-full min-h-[52px] px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fbfbfb] transition-colors cursor-pointer"
+                    >
+                      <span className="text-[15px] font-semibold text-[#202320]">알림</span>
+                      <span className="text-[13px] text-[#626961] flex items-center gap-1 whitespace-nowrap">
+                        {deviceNotifPermission === 'denied' && masterAlertsOn ? '기기 권한 꺼짐' : notifSummary}
+                        <ChevronRight className="w-4 h-4 text-[#8c948a]" />
+                      </span>
+                    </button>
 
-                    <div className="px-4 py-3.5 flex items-center justify-between gap-3">
-                      <div>
-                        <span className="text-[15px] font-semibold text-[#202320] block">출석 · 퀘스트 알림</span>
-                        <span className="text-xs text-[#626961] mt-0.5 block">
-                          연속 출석과 퀘스트 진행 안내
-                        </span>
-                      </div>
-                      {renderToggle(
-                        questAlertOn,
-                        () => {
-                          onUpdateStats({ questAlertsEnabled: !questAlertOn });
-                          onShowToast('설정이 저장되었습니다');
-                        },
-                        '출석 · 퀘스트 알림'
-                      )}
-                    </div>
-                  </div>
-                </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsPrivacySubPageOpen(true)}
+                      className="w-full min-h-[52px] px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fbfbfb] transition-colors cursor-pointer"
+                    >
+                      <span className="text-[15px] font-semibold text-[#202320]">공개 설정</span>
+                      <span className="text-[13px] text-[#626961] flex items-center gap-1 whitespace-nowrap">
+                        {privacySummary}
+                        <ChevronRight className="w-4 h-4 text-[#8c948a]" />
+                      </span>
+                    </button>
 
-                {/* 3. 촬영 · 일반 */}
-                <div className="space-y-2">
-                  <h3 className="text-xs font-semibold text-[#8c948a] px-1">촬영 · 일반</h3>
-                  <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f4f5f4]">
+                    <button
+                      type="button"
+                      onClick={() => setIsLanguageSubPageOpen(true)}
+                      className="w-full min-h-[52px] px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fbfbfb] transition-colors cursor-pointer"
+                    >
+                      <span className="text-[15px] font-semibold text-[#202320]">언어</span>
+                      <span className="text-[13px] text-[#626961] flex items-center gap-1 whitespace-nowrap">
+                        {SUPPORTED_LANGUAGES.find((l) => l.code === (userStats.language || 'ko'))?.nativeLabel || '한국어'}
+                        <ChevronRight className="w-4 h-4 text-[#8c948a]" />
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setIsUnitSubPageOpen(true)}
+                      className="w-full min-h-[52px] px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fbfbfb] transition-colors cursor-pointer"
+                    >
+                      <span className="text-[15px] font-semibold text-[#202320]">단위</span>
+                      <span className="text-[13px] text-[#626961] flex items-center gap-1 whitespace-nowrap tabular-nums">
+                        {unitSystem === 'imperial' ? 'mi, ft, °F' : 'km, m, °C'}
+                        <ChevronRight className="w-4 h-4 text-[#8c948a]" />
+                      </span>
+                    </button>
+
                     <div className="px-4 py-3.5 flex items-center justify-between gap-3">
                       <div>
                         <span className="text-[15px] font-semibold text-[#202320] block">카메라 셔터 · 효과음</span>
@@ -879,36 +1420,6 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                       )}
                     </div>
 
-                    <div className="px-4 py-3.5 flex items-center justify-between gap-3">
-                      <div>
-                        <span className="text-[15px] font-semibold text-[#202320] block">기기 앨범 자동 저장</span>
-                        <span className="text-xs text-[#626961] mt-0.5 block">
-                          렌즈로 찍은 사진을 기기에도 내려받아요
-                        </span>
-                      </div>
-                      {renderToggle(
-                        saveToDeviceOn,
-                        () => {
-                          const next = !saveToDeviceOn;
-                          onUpdateStats({ saveCapturedPhotosToDevice: next });
-                          onShowToast(next ? '기기 앨범 저장이 켜졌습니다' : '기기 앨범 저장이 꺼졌습니다');
-                        },
-                        '기기 앨범 자동 저장'
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setIsLanguageSubPageOpen(true)}
-                      className="w-full min-h-[52px] px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fbfbfb] transition-colors cursor-pointer"
-                    >
-                      <span className="text-[15px] font-semibold text-[#202320]">언어</span>
-                      <span className="text-[13px] text-[#626961] flex items-center gap-1 whitespace-nowrap">
-                        {SUPPORTED_LANGUAGES.find((l) => l.code === (userStats.language || 'ko'))?.nativeLabel || '한국어'}
-                        <ChevronRight className="w-4 h-4 text-[#8c948a]" />
-                      </span>
-                    </button>
-
                     {!isUnder14 && (
                       <button
                         type="button"
@@ -916,15 +1427,19 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                           if (onOpenInviteEvent) {
                             onOpenInviteEvent();
                           } else {
-                            onShowToast('초대 링크가 복사되었어요.');
+                            onShowToast('친구 초대 이벤트가 곧 열려요.');
                           }
                         }}
                         className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fbfbfb] transition-colors cursor-pointer"
                       >
-                        <div>
-                          <span className="text-[15px] font-semibold text-[#202320] block">친구 초대</span>
+                        <div className="min-w-0">
+                          <span className="text-[15px] font-semibold text-[#202320] block">
+                            친구 초대{!friendInviteActive ? ' · 준비 중' : ''}
+                          </span>
                           <span className="text-xs text-[#6d8911] font-medium mt-0.5 block tabular-nums">
-                            초대 {slotSummary.completedInvitesCount}/{slotSummary.maxInvites}명 · 도감 +1칸
+                            {friendInviteActive
+                              ? `초대 ${slotSummary.completedInvitesCount}/${slotSummary.maxInvites}명 · 도감 +1칸`
+                              : '출시 이후 곧 만나보실 수 있어요'}
                           </span>
                         </div>
                         <ChevronRight className="w-4 h-4 text-[#8c948a] shrink-0" />
@@ -933,7 +1448,7 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                   </div>
                 </div>
 
-                {/* 4. 탐험맵 */}
+                {/* 3. 탐험맵 */}
                 {onOpenMapSettings && (
                   <div className="space-y-2">
                     <h3 className="text-xs font-semibold text-[#8c948a] px-1">탐험맵</h3>
@@ -946,10 +1461,13 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                         <div className="min-w-0 pr-3">
                           <span className="text-[15px] font-semibold text-[#202320] block">탐험맵 설정</span>
                           <span className="text-xs text-[#626961] mt-0.5 block truncate">
-                            {isUnder14 ? '위치 권한 · 주변 기록 알림' : '위치 권한 · 알림 · 차단 관리'}
+                            {isUnder14 ? '위치 권한 · 위치 보호' : '위치 권한 · 차단한 탐험가 관리'}
                           </span>
                         </div>
-                        <ChevronRight className="w-4 h-4 text-[#8c948a] shrink-0" />
+                        <span className="text-[13px] text-[#626961] flex items-center gap-1 whitespace-nowrap shrink-0">
+                          {mapSettingsSummary}
+                          <ChevronRight className="w-4 h-4 text-[#8c948a]" />
+                        </span>
                       </button>
                     </div>
                   </div>

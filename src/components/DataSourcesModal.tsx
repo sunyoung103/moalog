@@ -70,7 +70,7 @@ const DATA_SOURCE_GROUPS = [
     items: [
       {
         name: 'iNaturalist · Xeno-canto 녹음',
-        detail: 'CC0 · CC BY 라이선스만 선별 사용 · 녹음마다 작가 표기 (미보유 시 Web Audio 합성)',
+        detail: 'CC0 · CC BY 라이선스만 선별 사용 · 녹음마다 원작자 표기',
         href: 'https://xeno-canto.org',
       },
       {
@@ -180,14 +180,14 @@ export const DataSourcesModal: React.FC<DataSourcesModalProps> = ({
               <div className="bg-emerald-900 text-white rounded-2xl p-4 shadow-sm space-y-2">
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="w-5 h-5 text-[#c4eb43] shrink-0" />
-                  <h4 className="text-xs font-black tracking-wide text-[#c4eb43]">글로벌 상업 출시 및 국가별 오픈 라이선스 보증</h4>
+                  <h4 className="text-xs font-black tracking-wide text-[#c4eb43]">글로벌 오픈 라이선스 및 출처 표기 정책</h4>
                 </div>
                 <p className="text-[11px] text-emerald-100 leading-relaxed">
-                  모아로그는 한국뿐만 아니라 <strong>미국, 일본, 중국, 유럽 등 글로벌 접속자</strong>를 위해 각 국가 및 대륙별 공식 오픈 생물다양성 API(GBIF 글로벌 노드, iNaturalist 월드와이드 관찰망, IUCN/CITES 생태 지표)를 통해 실시간으로 데이터를 연동합니다. 모든 데이터는 상업적 이용이 보장된 오픈 라이선스(CC BY 4.0 / CC0)를 준수합니다.
+                  모아로그는 GBIF 글로벌 분류망, iNaturalist 관찰 통계, Wikipedia 요약 등 상업적·공개 활용이 허용된 오픈 라이선스(CC BY 4.0 / CC0 / CC BY-SA 4.0) 데이터와 자체 생태 기준 DB를 결합해 안내합니다.
                 </p>
                 <div className="pt-1.5 border-t border-emerald-800/80 grid grid-cols-2 gap-2 text-[10px] text-emerald-200">
                   <div>• 글로벌 표준 GBIF / iNaturalist (CC BY 4.0)</div>
-                  <div>• 접속 국가별 맞춤 생태 데이터 및 출처 자동 분기</div>
+                  <div>• AI 생성 정보는 참고용 라벨 별도 표기</div>
                 </div>
               </div>
 
@@ -239,8 +239,8 @@ export const DataSourcesModal: React.FC<DataSourcesModalProps> = ({
                   <h4 className="text-xs font-black text-stone-900">지역별 맞춤형 API 및 법적 지위 연동</h4>
                 </div>
                 <p className="text-[11px] text-stone-600 leading-relaxed">
-                  • <strong>글로벌 및 해외 접속자 (미국·일본·중국·유럽 등)</strong>: 현지 언어 설정 및 지역 노드에 맞춰 GBIF 글로벌 발생 기록, IUCN 적색목록(Red List), CITES 국제협약 데이터를 우선 연동합니다.<br/>
-                  • <strong>한국 접속자</strong>: 국립생물자원관(NIBR) 국가생물종목록 및 환경부 오픈 공공 데이터를 결합하여 국내 법정 보호종 여부를 정확히 안내합니다.
+                  • <strong>글로벌 연동</strong>: GBIF 글로벌 분류 체계 및 iNaturalist 관찰 데이터를 우선 조회합니다.<br/>
+                  • <strong>한국 기준 정보</strong>: 국립생물자원관(NIBR) 국가생물종목록 및 환경부 기준 법정보호종 데이터를 결합해 보호 여부를 안내합니다.
                 </p>
               </div>
 
@@ -250,7 +250,7 @@ export const DataSourcesModal: React.FC<DataSourcesModalProps> = ({
                   자료마다 이용 조건이 달라요 · 사진·소리는 실제 작가 및 라이선스 표기
                 </p>
                 <p className="text-[10px] font-mono text-stone-400">
-                  2026-11-25 기준 (글로벌 상업 라이선스 검증 완료)
+                  Open License Verification · Moalog Archive
                 </p>
               </div>
             </div>

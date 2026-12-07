@@ -30,6 +30,7 @@ import {
   Sparkles,
   Search,
   Lock,
+  LockOpen,
   Settings,
   Gift,
 } from 'lucide-react';
@@ -37,14 +38,18 @@ import { Specimen, UserStats, SpecimenCategory, NaturalistPersona, UserAccount }
 import { SPECIES_ECOLOGY_ENCYCLOPEDIA, NATURALIST_PERSONAS, HOTSPOT_DATA } from '../data/hotspots';
 import { ReportView } from './ReportView';
 import { ExportCardModal } from './ExportCardModal';
+import { ProUpsellContext } from './SubscriptionModal';
 import {
   GestureArchiveCollection,
   getCategoryDisplayLabel,
   resolveSpecimenOrder,
 } from './GestureArchiveCollection';
+import { HorizontalScrollStrip } from './HorizontalScrollStrip';
 import { formatSpeciesDisplayName, getSpeciesEnglishName, getSpeciesPrimaryName } from '../utils/speciesNameHelper';
 import { getFreeSlotSummary } from '../utils/referralEvent';
 import { getUnder14DesignFlags } from '../utils/levelPolicy';
+import { getAppFeatureFlags } from '../utils/launchPolicy';
+import { getLocalDateKey, getTodaysQuests } from '../utils/dailyQuests';
 
 const personaToCategory: Record<string, string> = {
   botanist: 'plants',
@@ -111,6 +116,29 @@ function getSpecimenLatestTimestamp(sp: Specimen): number {
   return obsList.reduce((max, obs) => Math.max(max, parseObsDateTime(obs.date, obs.time)), 0);
 }
 
+function getSpecimenFirstTimestamp(sp: Specimen): number {
+  const obsList = sp.observations || [];
+  if (obsList.length === 0) return 0;
+  return obsList.reduce((min, obs) => {
+    const t = parseObsDateTime(obs.date, obs.time);
+    if (t <= 0) return min;
+    return min === 0 ? t : Math.min(min, t);
+  }, 0);
+}
+
+function getSpecimenBestScore(sp: Specimen): number {
+  const obsList = sp.observations || [];
+  let best = 0;
+  obsList.forEach((o) => {
+    const s =
+      typeof o.photoScore === 'number' && o.photoScore > 0
+        ? o.photoScore
+        : o.analysisMetadata?.imageClarityScore || 0;
+    if (s > best) best = s;
+  });
+  return best > 0 ? best : sp.confidence || 0;
+}
+
 interface ArchiveViewProps {
   specimens: Specimen[];
   pendingSpecimens: Specimen[];
@@ -126,7 +154,8 @@ interface ArchiveViewProps {
   onOpenMyPage: () => void;
   onUpdatePersona?: (persona: NaturalistPersona) => void;
   onOpenQuestModal: () => void;
-  onOpenSubscriptionModal?: () => void;
+  onOpenAttendance?: () => void;
+  onOpenSubscriptionModal?: (context?: ProUpsellContext) => void;
   onOpenInviteEvent?: () => void;
   userAccount?: UserAccount;
   onOpenLoginModal?: () => void;
@@ -150,6 +179,7 @@ export function ArchiveView({
   onOpenMyPage,
   onUpdatePersona,
   onOpenQuestModal,
+  onOpenAttendance,
   onOpenSubscriptionModal,
   onOpenInviteEvent,
   userAccount,
@@ -164,11 +194,28 @@ export function ArchiveView({
     const primary = personaToCategory[currentPersonaId] as SpecimenCategory | undefined;
     if (!primary) return 'all';
     const collected = (specimens || []).filter((s) => s.isCollected && !s.isPending);
-    if (collected.length > 0 && !collected.some((s) => matchesArchiveCategory(s.category, primary))) {
+    if (!collected.some((s) => matchesArchiveCategory(s.category, primary))) {
       return 'all';
     }
     return primary;
   });
+
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem('moalog_archive_scroll');
+      if (saved) {
+        window.scrollTo(0, parseInt(saved, 10));
+      }
+    } catch {}
+
+    const handleScroll = () => {
+      try {
+        sessionStorage.setItem('moalog_archive_scroll', String(window.scrollY));
+      } catch {}
+    };
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
 
   useEffect(() => {
     const currentPersonaId = userStats?.persona || 'general';
@@ -178,13 +225,13 @@ export function ArchiveView({
       return;
     }
     const collected = (specimens || []).filter((s) => s.isCollected && !s.isPending);
-    if (collected.length > 0 && !collected.some((s) => matchesArchiveCategory(s.category, primary))) {
+    if (!collected.some((s) => matchesArchiveCategory(s.category, primary))) {
       setSelectedCategory('all');
     } else {
       setSelectedCategory(primary);
     }
   }, [userStats?.persona]);
-  const [sortMode, setSortMode] = useState<'dex_number' | 'latest' | 'most_observed' | 'korean_alpha'>('dex_number');
+  const [sortMode, setSortMode] = useState<'latest' | 'dex_number' | 'most_observed' | 'grade_desc' | 'korean_alpha'>('latest');
   const [isSortMenuOpen, setIsSortMenuOpen] = useState(false);
   const [displayMode, setDisplayMode] = useState<'gallery' | 'sticker'>('gallery');
   const [detailCategory, setDetailCategory] = useState<SpecimenCategory | null>(null);
@@ -201,6 +248,23 @@ export function ArchiveView({
   const [shareCopyToast, setShareCopyToast] = useState<string | null>(null);
   const [expandedSpeciesId, setExpandedSpeciesId] = useState<string | null>(null);
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
+  const [questRevision, setQuestRevision] = useState(0);
+  const [questCardIdx, setQuestCardIdx] = useState(0);
+  const [isQuestBarCollapsed, setIsQuestBarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('moalog_quest_bar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [questDoneDismissedDate, setQuestDoneDismissedDate] = useState(() => {
+    try {
+      return localStorage.getItem('moalog_quest_bar_done_dismissed') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [isExpiredNoticeOpen, setIsExpiredNoticeOpen] = useState(false);
 
   useEffect(() => {
     onDetailCategoryChange?.(detailCategory !== null);
@@ -284,6 +348,48 @@ export function ArchiveView({
   const userCollectedList = safeSpecimens.filter((s) => s.isCollected && !s.isPending);
   const slotSummary = getFreeSlotSummary(userStats, userCollectedList.length);
   const { under14: isUnder14 } = getUnder14DesignFlags(userAccount);
+  const { friendInviteActive } = getAppFeatureFlags(userAccount);
+
+  useEffect(() => {
+    const onQuestsUpdated = () => setQuestRevision((n) => n + 1);
+    window.addEventListener('moalog_quests_updated', onQuestsUpdated);
+    return () => window.removeEventListener('moalog_quests_updated', onQuestsUpdated);
+  }, []);
+
+  useEffect(() => {
+    if (userStats.isProUser) return;
+    try {
+      const wasPro = localStorage.getItem('moalog_was_pro_user') === 'true';
+      const seenExpired = localStorage.getItem('moalog_expired_notice_seen') === 'true';
+      if ((slotSummary.isOverLimit || wasPro) && !seenExpired) {
+        setIsExpiredNoticeOpen(true);
+      }
+    } catch {}
+  }, [userStats.isProUser, slotSummary.isOverLimit]);
+
+  const todayQuestKey = getLocalDateKey(new Date());
+  const todaysQuests = React.useMemo(() => {
+    void questRevision;
+    return getTodaysQuests(userStats, userAccount, slotSummary.isFull);
+  }, [questRevision, userStats, userAccount, slotSummary.isFull]);
+
+  const orderedDailyQuests = React.useMemo(() => {
+    const pending = todaysQuests.filter((q) => !q.completed);
+    const done = todaysQuests.filter((q) => q.completed);
+    return [...pending, ...done];
+  }, [todaysQuests]);
+
+  const dailyDoneCount = todaysQuests.filter((q) => q.completed).length;
+  const allQuestsDoneToday = todaysQuests.length > 0 && dailyDoneCount === todaysQuests.length;
+  const showQuestBar =
+    orderedDailyQuests.length > 0 &&
+    (!allQuestsDoneToday || questDoneDismissedDate !== todayQuestKey);
+
+  useEffect(() => {
+    if (questCardIdx >= orderedDailyQuests.length && orderedDailyQuests.length > 0) {
+      setQuestCardIdx(0);
+    }
+  }, [questCardIdx, orderedDailyQuests.length]);
 
   const capturedCategories = orderedCats.filter((cat) =>
     userCollectedList.some((sp) => matchesArchiveCategory(sp.category, cat.id as SpecimenCategory))
@@ -491,6 +597,13 @@ export function ArchiveView({
   const sortedList = [...filteredCollectedList];
   if (sortMode === 'dex_number') {
     sortedList.sort((a, b) => {
+      const timeA = getSpecimenFirstTimestamp(a);
+      const timeB = getSpecimenFirstTimestamp(b);
+      if (timeA !== timeB && (timeA > 0 || timeB > 0)) {
+        if (timeA === 0) return 1;
+        if (timeB === 0) return -1;
+        return timeA - timeB;
+      }
       const numA = parseInt((a.number || '').replace(/\D/g, ''), 10) || 0;
       const numB = parseInt((b.number || '').replace(/\D/g, ''), 10) || 0;
       if (numA !== numB) return numA - numB;
@@ -508,6 +621,12 @@ export function ArchiveView({
     sortedList.sort((a, b) => {
       const countDiff = (b.observations?.length || 1) - (a.observations?.length || 1);
       if (countDiff !== 0) return countDiff;
+      return getSpecimenLatestTimestamp(b) - getSpecimenLatestTimestamp(a);
+    });
+  } else if (sortMode === 'grade_desc') {
+    sortedList.sort((a, b) => {
+      const scoreDiff = getSpecimenBestScore(b) - getSpecimenBestScore(a);
+      if (scoreDiff !== 0) return scoreDiff;
       return getSpecimenLatestTimestamp(b) - getSpecimenLatestTimestamp(a);
     });
   } else if (sortMode === 'korean_alpha') {
@@ -623,7 +742,7 @@ export function ArchiveView({
           </header>
 
           {/* Sub-Order Text Tabs: 전체 | 우제목 | 식육목 | 설치목 ... */}
-          <div className="px-4 pt-2 pb-1 flex items-center gap-5 overflow-x-auto scrollbar-none">
+          <HorizontalScrollStrip className="px-4 pt-2 pb-1 flex items-center gap-5">
             <button
               type="button"
               onClick={() => setDetailOrderTab('all')}
@@ -652,7 +771,7 @@ export function ArchiveView({
                 </button>
               );
             })}
-          </div>
+          </HorizontalScrollStrip>
 
           <div className="px-4 pt-2.5 space-y-4">
             {/* Sort Dropdown Left + 카드 | 스티커 Toggle Right */}
@@ -661,13 +780,14 @@ export function ArchiveView({
                 <button
                   type="button"
                   onClick={() => setIsSortMenuOpen(!isSortMenuOpen)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#f4f5f4] hover:bg-[#e6e9e5] text-[13px] font-semibold text-[#202320] transition-colors cursor-pointer"
+                  className="flex items-center gap-1.5 min-h-[44px] px-3 py-1.5 rounded-lg bg-[#f4f5f4] hover:bg-[#e6e9e5] text-[13px] font-semibold text-[#202320] transition-colors cursor-pointer"
                 >
                   <span>
-                    {sortMode === 'dex_number' && '번호순'}
-                    {sortMode === 'latest' && '최근 관찰순'}
-                    {sortMode === 'most_observed' && '포착 많은 순'}
-                    {sortMode === 'korean_alpha' && '가나다순'}
+                    {sortMode === 'latest' && '최근 포착한 순'}
+                    {sortMode === 'dex_number' && '처음 만난 순'}
+                    {sortMode === 'most_observed' && '포착 횟수 많은 순'}
+                    {sortMode === 'grade_desc' && '등급 높은 순'}
+                    {sortMode === 'korean_alpha' && '이름순(가나다)'}
                   </span>
                   <ChevronDown
                     className={`w-3.5 h-3.5 text-[#626961] transition-transform ${
@@ -679,15 +799,16 @@ export function ArchiveView({
                 {isSortMenuOpen && (
                   <>
                     <div className="fixed inset-0 z-30" onClick={() => setIsSortMenuOpen(false)} />
-                    <div className="absolute left-0 top-full mt-1.5 w-52 bg-white rounded-2xl shadow-lg py-1.5 z-40 border border-[#e6e9e5]">
+                    <div className="absolute left-0 top-full mt-1.5 w-56 bg-white rounded-2xl shadow-lg py-1.5 z-40 border border-[#e6e9e5]">
                       <div className="px-3 py-1.5 border-b border-[#e6e9e5] text-[11px] text-[#8c948a] font-semibold">
                         도감 정렬 순서
                       </div>
                       {[
-                        { id: 'dex_number', label: '번호순', desc: '고유 도감 번호순' },
-                        { id: 'latest', label: '최근 관찰순', desc: '가장 최근에 기록한 순서' },
-                        { id: 'most_observed', label: '포착 많은 순', desc: '누적 관찰 횟수순' },
-                        { id: 'korean_alpha', label: '가나다순', desc: '국문명 오름차순' },
+                        { id: 'latest', label: '최근 포착한 순', desc: '가장 최근에 기록한 순서' },
+                        { id: 'dex_number', label: '처음 만난 순', desc: '도감에 처음 등록한 순서' },
+                        { id: 'most_observed', label: '포착 횟수 많은 순', desc: '누적 포착 횟수순' },
+                        { id: 'grade_desc', label: '등급 높은 순', desc: 'AI 점수가 높은 순서' },
+                        { id: 'korean_alpha', label: '이름순(가나다)', desc: '국문명 오름차순' },
                       ].map((item) => {
                         const isSelected = sortMode === item.id;
                         return (
@@ -698,7 +819,7 @@ export function ArchiveView({
                               setSortMode(item.id as any);
                               setIsSortMenuOpen(false);
                             }}
-                            className={`w-full px-3 py-2 text-left flex items-center justify-between text-xs hover:bg-[#f4f5f4] cursor-pointer ${
+                            className={`w-full min-h-[44px] px-3 py-2 text-left flex items-center justify-between text-xs hover:bg-[#f4f5f4] cursor-pointer ${
                               isSelected ? 'text-[#202320] font-bold' : 'text-[#626961]'
                             }`}
                           >
@@ -793,30 +914,38 @@ export function ArchiveView({
           <div className="max-w-4xl mx-auto px-4 pt-3.5">
         {activeSubTab === 'collection' ? (
           <div className="space-y-4">
-            {/* Free Tier Slot Progress & Launch Referral Banner (Always visible for free users from 0 upward) */}
+            {/* Free Tier Slot Progress & Expired Subscription Banner (Hidden at 0~6 slots, visible from 7/10 upward or when expired/over-limit) */}
             {!userStats.isProUser && slotSummary.isOverLimit ? (
               <div className="bg-[#fff4ef] rounded-[20px] p-4 border border-[#ff5100]/25 space-y-2">
                 <div className="flex items-center justify-between gap-3">
                   <h4 className="text-[14px] font-bold text-[#202320] tabular-nums break-keep min-w-0 flex-1">
-                    구독 종료 · 모은 {slotSummary.usedSlots}종 영구 보관
+                    이용권 종료 · {slotSummary.usedSlots} / {slotSummary.totalFreeSlots}칸
                   </h4>
                   {onOpenSubscriptionModal && (
                     <button
                       type="button"
-                      onClick={onOpenSubscriptionModal}
-                      className="min-h-[34px] px-3.5 bg-[#c4eb43] hover:bg-[#b5df32] text-[#202320] font-bold text-[12px] rounded-full transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                      onClick={() => onOpenSubscriptionModal('slot_limit')}
+                      className="min-h-[36px] px-3.5 bg-[#c4eb43] hover:bg-[#b5df32] text-[#202320] font-bold text-[12px] rounded-full transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                     >
                       이용권 보기
                     </button>
                   )}
                 </div>
                 <p className="text-[12px] text-[#626961] leading-relaxed tabular-nums break-keep">
-                  새 종 등록만 잠겨 있어요. 이미 모은 종 재관찰은 계속 가능해요.
+                  모은 {slotSummary.usedSlots}종은 그대로 안전 보관돼요. 새 종 등록만 이용권으로 다시 열 수 있어요.
                 </p>
               </div>
-            ) : !userStats.isProUser ? (
-              <div className="bg-white rounded-[20px] p-4 border border-[#e6e9e5] space-y-3">
-                {/* Row 1: Clean Title + Bonus tag on left, Exact tabular ratio on right */}
+            ) : !userStats.isProUser && slotSummary.usedSlots >= 7 ? (
+              <div
+                onClick={() => onOpenSubscriptionModal?.('slot_limit')}
+                role="button"
+                tabIndex={0}
+                className={`rounded-[20px] p-4 border space-y-3 cursor-pointer ${
+                  slotSummary.isFull || slotSummary.remainingSlots <= 2
+                    ? 'bg-gradient-to-br from-[#f9feec] via-white to-white border-[#c4eb43]'
+                    : 'bg-white border-[#e6e9e5]'
+                }`}
+              >
                 <div className="flex items-baseline justify-between gap-3">
                   <div className="flex items-baseline gap-1.5 min-w-0 flex-wrap">
                     <span className="text-[14px] font-bold text-[#202320] whitespace-nowrap shrink-0">
@@ -833,7 +962,6 @@ export function ArchiveView({
                   </span>
                 </div>
 
-                {/* Row 2: Segmented Slot Progress Bar */}
                 <div
                   role="progressbar"
                   aria-label="무료 도감 사용 현황"
@@ -855,7 +983,6 @@ export function ArchiveView({
                   ))}
                 </div>
 
-                {/* Row 3: Remaining slots / Lock status */}
                 <div className="flex items-center justify-between gap-2 text-[12px] text-[#8c948a] font-medium tabular-nums">
                   <span className="break-keep min-w-0">
                     {slotSummary.isFull
@@ -872,29 +999,36 @@ export function ArchiveView({
                   )}
                 </div>
 
-                {/* Row 4: Dedicated Action Buttons Row (never collides with header text) */}
                 {((!isUnder14 && slotSummary.canEarnMoreInvites && onOpenInviteEvent) || onOpenSubscriptionModal) && (
-                  <div className="flex items-center gap-2 pt-0.5">
+                  <div
+                    className="flex items-center gap-2 pt-0.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     {!isUnder14 && slotSummary.canEarnMoreInvites && onOpenInviteEvent && (
                       <button
                         type="button"
                         onClick={onOpenInviteEvent}
-                        className="flex-1 min-w-0 min-h-[38px] px-3 py-2 bg-[#f4fbdd] hover:bg-[#eaf6c3] border border-[#c4eb43] text-[#202320] font-bold text-[12px] rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap tabular-nums"
+                        className="flex-1 min-w-0 min-h-[44px] px-3 py-2 bg-[#f4fbdd] hover:bg-[#eaf6c3] border border-[#c4eb43] text-[#202320] font-bold text-[12px] rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap tabular-nums"
                       >
                         <Gift className="w-3.5 h-3.5 text-[#6d8911] shrink-0" />
                         <span>
                           친구 초대 +1칸 ({slotSummary.completedInvitesCount}/{slotSummary.maxInvites})
                         </span>
+                        {!friendInviteActive && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-white text-[#6d8911] text-[10px] font-bold border border-[#c4eb43]">
+                            곧 열려요
+                          </span>
+                        )}
                       </button>
                     )}
                     {onOpenSubscriptionModal && (
                       <button
                         type="button"
                         id="btn-archive-banner-upgrade"
-                        onClick={onOpenSubscriptionModal}
-                        className="flex-1 min-w-0 min-h-[38px] px-3.5 py-2 bg-[#c4eb43] hover:bg-[#b5df32] text-[#202320] font-bold text-[12px] rounded-xl transition-colors cursor-pointer flex items-center justify-center whitespace-nowrap"
+                        onClick={() => onOpenSubscriptionModal('slot_limit')}
+                        className="flex-1 min-w-0 min-h-[44px] px-3.5 py-2 bg-[#c4eb43] hover:bg-[#b5df32] text-[#202320] font-bold text-[12px] rounded-xl transition-colors cursor-pointer flex items-center justify-center whitespace-nowrap"
                       >
-                        이용권 보기
+                        {slotSummary.isFull ? '무제한 칸 열기' : '이용권 보기'}
                       </button>
                     )}
                   </div>
@@ -1000,13 +1134,14 @@ export function ArchiveView({
                   <button
                     type="button"
                     onClick={() => setIsSortMenuOpen(!isSortMenuOpen)}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#f4f5f4] hover:bg-[#e6e9e5] text-[13px] font-semibold text-[#202320] transition-colors cursor-pointer"
+                    className="flex items-center gap-1.5 min-h-[44px] px-3 py-1.5 rounded-lg bg-[#f4f5f4] hover:bg-[#e6e9e5] text-[13px] font-semibold text-[#202320] transition-colors cursor-pointer"
                   >
                     <span>
-                      {sortMode === 'dex_number' && '번호순'}
-                      {sortMode === 'latest' && '최근 관찰순'}
-                      {sortMode === 'most_observed' && '포착 많은 순'}
-                      {sortMode === 'korean_alpha' && '가나다순'}
+                      {sortMode === 'latest' && '최근 포착한 순'}
+                      {sortMode === 'dex_number' && '처음 만난 순'}
+                      {sortMode === 'most_observed' && '포착 횟수 많은 순'}
+                      {sortMode === 'grade_desc' && '등급 높은 순'}
+                      {sortMode === 'korean_alpha' && '이름순(가나다)'}
                     </span>
                     <ChevronDown
                       className={`w-3.5 h-3.5 text-[#626961] transition-transform ${
@@ -1018,15 +1153,16 @@ export function ArchiveView({
                   {isSortMenuOpen && (
                     <>
                       <div className="fixed inset-0 z-30" onClick={() => setIsSortMenuOpen(false)} />
-                      <div className="absolute left-0 top-full mt-1.5 w-52 bg-white rounded-2xl shadow-lg py-1.5 z-40 border border-[#e6e9e5]">
+                      <div className="absolute left-0 top-full mt-1.5 w-56 bg-white rounded-2xl shadow-lg py-1.5 z-40 border border-[#e6e9e5]">
                         <div className="px-3 py-1.5 border-b border-[#e6e9e5] text-[11px] text-[#8c948a] font-semibold">
                           도감 정렬 순서
                         </div>
                         {[
-                          { id: 'dex_number', label: '번호순', desc: '고유 도감 번호순' },
-                          { id: 'latest', label: '최근 관찰순', desc: '가장 최근에 기록한 순서' },
-                          { id: 'most_observed', label: '포착 많은 순', desc: '누적 관찰 횟수순' },
-                          { id: 'korean_alpha', label: '가나다순', desc: '국문명 오름차순' },
+                          { id: 'latest', label: '최근 포착한 순', desc: '가장 최근에 기록한 순서' },
+                          { id: 'dex_number', label: '처음 만난 순', desc: '도감에 처음 등록한 순서' },
+                          { id: 'most_observed', label: '포착 횟수 많은 순', desc: '누적 포착 횟수순' },
+                          { id: 'grade_desc', label: '등급 높은 순', desc: 'AI 점수가 높은 순서' },
+                          { id: 'korean_alpha', label: '이름순(가나다)', desc: '국문명 오름차순' },
                         ].map((item) => {
                           const isSelected = sortMode === item.id;
                           return (
@@ -1037,7 +1173,7 @@ export function ArchiveView({
                                 setSortMode(item.id as any);
                                 setIsSortMenuOpen(false);
                               }}
-                              className={`w-full px-3 py-2 text-left flex items-center justify-between text-xs hover:bg-[#f4f5f4] cursor-pointer ${
+                              className={`w-full min-h-[44px] px-3 py-2 text-left flex items-center justify-between text-xs hover:bg-[#f4f5f4] cursor-pointer ${
                                 isSelected ? 'text-[#202320] font-bold' : 'text-[#626961]'
                               }`}
                             >
@@ -1137,7 +1273,7 @@ export function ArchiveView({
                   <span className="text-[10px] text-amber-800 font-medium">탭하여 도감에 등록</span>
                 </div>
 
-                <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+                <HorizontalScrollStrip className="flex items-center gap-2 pb-1">
                   {pendingSpecimens.map((sp) => (
                     <button
                       key={sp.id}
@@ -1160,7 +1296,7 @@ export function ArchiveView({
                       </div>
                     </button>
                   ))}
-                </div>
+                </HorizontalScrollStrip>
               </div>
             )}
 
@@ -1252,6 +1388,96 @@ export function ArchiveView({
                 </div>
               </div>
             ) : null}
+
+            {/* C-01g Collapsible Daily Quest Bar */}
+            {showQuestBar && !isQuestBarCollapsed && orderedDailyQuests.length > 0 && (() => {
+              const activeQ = orderedDailyQuests[questCardIdx] || orderedDailyQuests[0];
+              return (
+                <div className="bg-white rounded-[20px] border border-[#e6e9e5] p-3.5 shadow-2xs space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-[#6d8911] tabular-nums">
+                      오늘의 퀘스트 · {dailyDoneCount}/{orderedDailyQuests.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsQuestBarCollapsed(true);
+                        try {
+                          localStorage.setItem('moalog_quest_bar_collapsed', 'true');
+                          if (allQuestsDoneToday) {
+                            localStorage.setItem('moalog_quest_bar_done_dismissed', todayQuestKey);
+                            setQuestDoneDismissedDate(todayQuestKey);
+                          }
+                        } catch {}
+                      }}
+                      className="min-h-[32px] px-2 text-[11px] font-semibold text-[#8c948a] hover:text-[#202320] cursor-pointer"
+                    >
+                      {allQuestsDoneToday ? '닫기' : '접기'}
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setQuestCardIdx((i) => (i - 1 + orderedDailyQuests.length) % orderedDailyQuests.length)
+                      }
+                      className="w-11 h-11 rounded-xl bg-[#f4f5f4] hover:bg-[#e6e9e5] flex items-center justify-center text-[#555c54] shrink-0 cursor-pointer"
+                      aria-label="이전 퀘스트"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (allQuestsDoneToday) {
+                          try {
+                            localStorage.setItem('moalog_quest_bar_done_dismissed', todayQuestKey);
+                            setQuestDoneDismissedDate(todayQuestKey);
+                          } catch {}
+                        }
+                        onOpenQuestModal();
+                      }}
+                      className="flex-1 min-w-0 min-h-[44px] px-2 text-left flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
+                              activeQ.completed
+                                ? 'bg-[#f4fbdd] text-[#6d8911]'
+                                : 'bg-[#f4f5f4] text-[#626961]'
+                            }`}
+                          >
+                            {activeQ.completed ? '완료' : '남음'}
+                          </span>
+                          <span className="text-[11px] text-[#8c948a] tabular-nums">
+                            {questCardIdx + 1}/{orderedDailyQuests.length}
+                          </span>
+                        </div>
+                        <p className="text-[13px] font-bold text-[#202320] truncate mt-0.5">
+                          {activeQ.title}
+                        </p>
+                      </div>
+                      <span
+                        className={`text-[12px] font-bold shrink-0 tabular-nums ${
+                          activeQ.completed ? 'text-[#6d8911]' : 'text-[#202320]'
+                        }`}
+                      >
+                        {activeQ.completed ? '받음' : `+${activeQ.xpReward} XP`}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQuestCardIdx((i) => (i + 1) % orderedDailyQuests.length)}
+                      className="w-11 h-11 rounded-xl bg-[#f4f5f4] hover:bg-[#e6e9e5] flex items-center justify-center text-[#555c54] shrink-0 cursor-pointer"
+                      aria-label="다음 퀘스트"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         ) : (
           /* ================= [TAB 2] REPORT VIEW ================= */
@@ -1268,6 +1494,8 @@ export function ArchiveView({
             onOpenLens={onOpenLens}
             onOpenHotspots={onOpenHotspots}
             onOpenQuestModal={onOpenQuestModal}
+            onOpenAttendance={onOpenAttendance}
+            onOpenSubscriptionModal={onOpenSubscriptionModal}
             onOpenReportShare={() => {
               setExportCardInitialMode('summary');
               setExportTargetSpecimen(null);
@@ -1494,30 +1722,30 @@ export function ArchiveView({
         initialMode={exportCardInitialMode}
       />
 
-      {/* FLOW P-3 STEP 3: Fixed lock bar when free slot limit is reached */}
+      {/* FLOW P-3 STEP 3: Light-mode floating lock card when free slot limit is reached */}
       {!userStats.isProUser && slotSummary.isFull && (
         <div
-          className={`fixed bottom-20 left-4 right-4 z-40 max-w-md mx-auto bg-black text-white rounded-[20px] p-3.5 shadow-lg flex gap-2.5 ${
+          className={`fixed bottom-20 left-4 right-4 z-40 max-w-md mx-auto bg-white/95 backdrop-blur-md text-[#202320] border border-[#c4eb43] rounded-[22px] p-3.5 shadow-[0_12px_32px_rgba(32,35,32,0.12)] flex gap-2.5 ${
             !isUnder14 && slotSummary.canEarnMoreInvites && onOpenInviteEvent
               ? 'flex-col sm:flex-row sm:items-center sm:justify-between'
               : 'flex-row items-center justify-between'
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center text-[#c4eb43] shrink-0">
-              <Lock className="w-4 h-4" />
+            <div className="w-9 h-9 rounded-xl bg-[#f4fbdd] border border-[#c4eb43] flex items-center justify-center text-[#5c7608] shrink-0">
+              <LockOpen className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <div className="text-[13px] font-bold text-white flex items-center gap-1.5 flex-wrap">
+              <div className="text-[13px] font-bold text-[#202320] flex items-center gap-1.5 flex-wrap">
                 <span className="whitespace-nowrap">새 생물 등록 잠김</span>
-                <span className="text-[11px] text-[#a5aca4] tabular-nums whitespace-nowrap">
+                <span className="text-[11px] text-[#5c7608] font-bold tabular-nums whitespace-nowrap">
                   · {slotSummary.usedSlots} / {slotSummary.totalFreeSlots}칸
                 </span>
               </div>
-              <p className="text-[11px] text-[#a5aca4] break-keep leading-snug mt-0.5">
+              <p className="text-[11px] text-[#626961] break-keep leading-snug mt-0.5">
                 {!isUnder14 && slotSummary.canEarnMoreInvites
-                  ? '친구 초대로 +1칸 받거나 이용권으로 제한을 풀 수 있어요'
-                  : '이용권을 시작하면 제한 없이 등록할 수 있어요'}
+                  ? '친구 초대로 +1칸 받거나 PRO로 무제한 칸을 열 수 있어요'
+                  : 'PRO를 시작하면 제한 없이 도감에 등록할 수 있어요'}
               </p>
             </div>
           </div>
@@ -1526,20 +1754,97 @@ export function ArchiveView({
               <button
                 type="button"
                 onClick={onOpenInviteEvent}
-                className="flex-1 sm:flex-initial h-9 px-3 bg-white/15 hover:bg-white/25 text-white font-bold text-xs rounded-xl transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                className="flex-1 sm:flex-initial h-10 px-3 bg-[#f4fbdd] hover:bg-[#eaf6c3] border border-[#c4eb43] text-[#202320] font-bold text-xs rounded-xl transition-colors cursor-pointer shrink-0 whitespace-nowrap inline-flex items-center gap-1"
               >
-                친구 초대 +1칸
+                <span>친구 초대 +1칸</span>
+                {!friendInviteActive && (
+                  <span className="text-[10px] text-[#6d8911] font-bold">· 곧 열려요</span>
+                )}
               </button>
             )}
             {onOpenSubscriptionModal && (
               <button
                 type="button"
-                onClick={onOpenSubscriptionModal}
-                className="flex-1 sm:flex-initial h-9 px-3.5 bg-[#c4eb43] hover:bg-[#b5df32] text-[#202320] font-bold text-xs rounded-xl transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                onClick={() => onOpenSubscriptionModal('slot_limit')}
+                className="flex-1 sm:flex-initial h-10 px-3.5 bg-black hover:bg-[#202320] text-white font-bold text-xs rounded-xl transition-colors cursor-pointer shrink-0 whitespace-nowrap"
               >
-                이용권 보기
+                칸 제한 풀기
               </button>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Collapsed C-01g Quest Pill */}
+      {showQuestBar && isQuestBarCollapsed && (
+        <button
+          type="button"
+          onClick={() => {
+            setIsQuestBarCollapsed(false);
+            try {
+              localStorage.setItem('moalog_quest_bar_collapsed', 'false');
+            } catch {}
+          }}
+          className="fixed bottom-20 right-4 z-30 min-h-[44px] px-4 rounded-full bg-white border border-[#e6e9e5] shadow-md text-[12px] font-bold text-[#202320] flex items-center gap-1.5 cursor-pointer hover:border-[#202320]"
+        >
+          <Sparkles className="w-3.5 h-3.5 text-[#6d8911]" />
+          <span className="tabular-nums">퀘스트 {dailyDoneCount}/{orderedDailyQuests.length}</span>
+        </button>
+      )}
+
+      {/* C-01n One-time Subscription Expired Notice Sheet */}
+      {isExpiredNoticeOpen && (
+        <div
+          className="fixed inset-0 z-[115] bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => {
+            setIsExpiredNoticeOpen(false);
+            try {
+              localStorage.setItem('moalog_expired_notice_seen', 'true');
+            } catch {}
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white rounded-t-[28px] sm:rounded-[28px] p-6 border border-[#e6e9e5] shadow-2xl space-y-4 text-center"
+          >
+            <div className="w-12 h-12 rounded-2xl bg-[#fff4ef] text-[#ff5100] flex items-center justify-center mx-auto">
+              <Lock className="w-5 h-5" />
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="text-[18px] font-bold text-[#202320]">이용권이 종료되었어요</h3>
+              <p className="text-[13px] text-[#626961] leading-relaxed break-keep tabular-nums">
+                지금까지 모은 {slotSummary.usedSlots}종은 그대로 안전하게 보관돼요. 새 종을 도감에 추가하려면 이용권이 필요해요.
+              </p>
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsExpiredNoticeOpen(false);
+                  try {
+                    localStorage.setItem('moalog_expired_notice_seen', 'true');
+                  } catch {}
+                }}
+                className="flex-1 h-12 rounded-xl bg-[#f4f5f4] text-[#202320] text-[14px] font-bold cursor-pointer"
+              >
+                확인
+              </button>
+              {onOpenSubscriptionModal && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsExpiredNoticeOpen(false);
+                    try {
+                      localStorage.setItem('moalog_expired_notice_seen', 'true');
+                    } catch {}
+                    onOpenSubscriptionModal('slot_limit');
+                  }}
+                  className="flex-1 h-12 rounded-xl bg-black text-white text-[14px] font-bold cursor-pointer"
+                >
+                  이용권 보기
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}

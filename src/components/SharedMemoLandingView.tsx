@@ -75,7 +75,7 @@ export const SharedMemoLandingView: React.FC<SharedMemoLandingViewProps> = ({
       <div className="min-h-screen bg-[#fbfbfb] flex flex-col items-center justify-center px-6">
         <div className="w-full max-w-md bg-white rounded-[28px] border border-[#e6e9e5] p-6 space-y-4 animate-pulse shadow-sm">
           <div className="h-5 w-28 bg-[#eaede9] rounded-full" />
-          <div className="aspect-[4/3] w-full bg-[#eaede9] rounded-2xl" />
+          <div className="aspect-square w-full bg-[#eaede9] rounded-2xl" />
           <div className="h-6 w-1/2 bg-[#eaede9] rounded-lg" />
           <div className="h-4 w-3/4 bg-[#eaede9] rounded-lg" />
         </div>
@@ -174,7 +174,7 @@ export const SharedMemoLandingView: React.FC<SharedMemoLandingViewProps> = ({
         {/* Main Card */}
         <main className="bg-white rounded-[28px] border border-[#e6e9e5] shadow-sm overflow-hidden">
           {/* Photo Stage */}
-          <div className="relative bg-[#f4f5f4] aspect-[4/3] w-full overflow-hidden">
+          <div className="relative bg-[#f4f5f4] aspect-square w-full overflow-hidden">
             {mainPhoto ? (
               <img
                 src={mainPhoto}

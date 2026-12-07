@@ -65,6 +65,7 @@ import {
   Bookmark,
   Globe,
   Share2,
+  Share,
   Copy,
   Download,
   Quote,
@@ -72,10 +73,11 @@ import {
   MoreHorizontal,
   Music,
   Plus,
+  Triangle,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { SPECIES_ECOLOGY_ENCYCLOPEDIA } from '../data/hotspots';
-import { getCuratedBioAudio, playSynthesizedBioSound, stopAnySynthesizedSound, BioAudioTrack } from '../utils/natureAudio';
+import { stopAnySynthesizedSound, BioAudioTrack } from '../utils/natureAudio';
 import { EditSpecimenModal } from './EditSpecimenModal';
 import { AiChatbotModal } from './AiChatbotModal';
 import { ExportCardModal } from './ExportCardModal';
@@ -92,6 +94,13 @@ import {
 } from '../utils/representativePhoto';
 import { computePhotoGrade } from '../utils/artScore';
 import { isSpecimenProtected } from '../data/communityMapData';
+import { ScoreRubricModal, HexGradeBadge } from './detail/ScoreRubricModal';
+import { FullscreenPhotoModal } from './detail/FullscreenPhotoModal';
+import { DiscoveryLocationModal } from './detail/DiscoveryLocationModal';
+import { ProUpsellContext } from './SubscriptionModal';
+import { recordDailyQuestProgress, DailyQuestTrigger } from '../utils/dailyQuests';
+import { getFreeSlotSummary } from '../utils/referralEvent';
+import { imageUrlToBase64 } from '../utils/imageQuality';
 
 
 
@@ -166,7 +175,7 @@ interface DetailViewProps {
   onDeleteObservation?: (specimenId: string, observationIndex: number) => void;
   onOpenLens?: () => void;
   onOpenExportCard?: (specimen: Specimen) => void;
-  onOpenSubscriptionModal?: () => void;
+  onOpenSubscriptionModal?: (context?: ProUpsellContext) => void;
 }
 
 export const DetailView: React.FC<DetailViewProps> = ({
@@ -253,7 +262,9 @@ export const DetailView: React.FC<DetailViewProps> = ({
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editInitialTab, setEditInitialTab] = useState<'species' | 'location' | 'delete'>('species');
   const [isAiChatOpen, setIsAiChatOpen] = useState(false);
-  const [showCoverSetToast, setShowCoverSetToast] = useState(false);
+  const [isScoreRubricOpen, setIsScoreRubricOpen] = useState(false);
+  const [isDiscoveryLocationOpen, setIsDiscoveryLocationOpen] = useState(false);
+  const [showPhotoActions, setShowPhotoActions] = useState(false);
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const [showCaptureHintTooltip, setShowCaptureHintTooltip] = useState<boolean>(() => {
@@ -263,10 +274,23 @@ export const DetailView: React.FC<DetailViewProps> = ({
       return true;
     }
   });
+  const [showDrMoaTooltip, setShowDrMoaTooltip] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('moalog_detail_drmoa_hint_seen') !== 'true';
+    } catch {
+      return true;
+    }
+  });
   const dismissCaptureHintTooltip = () => {
     setShowCaptureHintTooltip(false);
     try {
       localStorage.setItem('moalog_detail_capture_hint_seen', 'true');
+    } catch {}
+  };
+  const dismissDrMoaTooltip = () => {
+    setShowDrMoaTooltip(false);
+    try {
+      localStorage.setItem('moalog_detail_drmoa_hint_seen', 'true');
     } catch {}
   };
   const [wasUnseenOnOpen] = useState<boolean>(() => {
@@ -291,14 +315,64 @@ export const DetailView: React.FC<DetailViewProps> = ({
     } catch {}
   }, [specimen.id, specimen.isCollected]);
 
-  const [actionToast, setActionToast] = useState<string | null>(null);
+  const [actionToast, setActionToast] = useState<{ message: string; onClick?: () => void } | null>(null);
+  const actionToastTimerRef = useRef<number | null>(null);
+  const triggerActionToast = (message: string, onClick?: () => void, durationMs = 2400) => {
+    setActionToast({ message, onClick });
+    if (actionToastTimerRef.current) window.clearTimeout(actionToastTimerRef.current);
+    actionToastTimerRef.current = window.setTimeout(() => {
+      setActionToast(null);
+      actionToastTimerRef.current = null;
+    }, durationMs);
+  };
+
+  const triggerQuestEvent = React.useCallback(
+    (trigger: DailyQuestTrigger) => {
+      if (!userStats) return;
+      const collectedCnt = (allSpecimens || []).filter(
+        (s) => s.isCollected && !s.isPending && !s.isDeleted
+      ).length;
+      const summary = getFreeSlotSummary(userStats, collectedCnt);
+      const res = recordDailyQuestProgress(trigger, 1, userStats, userAccount, summary.isFull);
+      if (res.xpGained > 0 && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('moalog_xp_earned', { detail: { xp: res.xpGained } }));
+      }
+    },
+    [allSpecimens, userStats, userAccount]
+  );
+
+  React.useEffect(() => {
+    if (!isPhotoReviewMode && specimen.isCollected) {
+      triggerQuestEvent('detail_encyclopedia');
+    }
+  }, [specimen.id, isPhotoReviewMode, specimen.isCollected, triggerQuestEvent]);
   const [undoPhotoState, setUndoPhotoState] = useState<{
     observations: Observation[];
     originalImage?: string;
     stickerImage?: string;
     prevIndex: number;
   } | null>(null);
+  const [undoCoverState, setUndoCoverState] = useState<{
+    observations: Observation[];
+    originalImage?: string;
+    stickerImage?: string;
+    prevIndex: number;
+  } | null>(null);
   const undoTimerRef = useRef<number | null>(null);
+  const coverUndoTimerRef = useRef<number | null>(null);
+
+  const [milestoneToastCount, setMilestoneToastCount] = useState<number | null>(() => {
+    const obsCount = specimen.observations?.length || 0;
+    if (obsCount >= 10 && obsCount % 10 === 0) {
+      try {
+        const key = `moalog_detail_milestone_${specimen.id}_${obsCount}`;
+        if (localStorage.getItem(key) !== 'dismissed') {
+          return obsCount;
+        }
+      } catch {}
+    }
+    return null;
+  });
 
   // Info Criteria Modal State
   const [infoModalData, setInfoModalData] = useState<InfoModalContent | null>(null);
@@ -327,13 +401,16 @@ export const DetailView: React.FC<DetailViewProps> = ({
 
   // Live Deep Ecology & Observation Tips API State
   const [liveEcologyDetail, setLiveEcologyDetail] = useState<SpeciesEcologyDetail | null>(null);
+  const [isEcologyDetailAi, setIsEcologyDetailAi] = useState(false);
   const [isLoadingEcologyDetail, setIsLoadingEcologyDetail] = useState(false);
   const [liveSeasonHeadline, setLiveSeasonHeadline] = useState<string | null>(null);
   const [isHistogramSettled, setIsHistogramSettled] = useState(false);
 
   // Real Photo Art & Subject Match Analysis API state
   const [livePhotoArtScore, setLivePhotoArtScore] = useState<any>(null);
+  const [isPhotoArtAi, setIsPhotoArtAi] = useState(false);
   const [isLoadingPhotoArt, setIsLoadingPhotoArt] = useState(false);
+  const [photoArtRetryTick, setPhotoArtRetryTick] = useState(0);
   const [chartTooltip, setChartTooltip] = useState<{idx: number, count: number} | null>(null);
 
   // Real Audio Vocalization Recording State (CC0 / CC BY recordings only — never show fake/synth card when none exist)
@@ -345,6 +422,18 @@ export const DetailView: React.FC<DetailViewProps> = ({
   const [isMuted, setIsMuted] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
+  const isNonVocalByMeta = React.useMemo(() => {
+    const raw = (specimen.category || '').toLowerCase();
+    const name = specimen.koreanName || '';
+    const gbifKingdom = (gbifData?.kingdom || '').toLowerCase();
+    if (gbifKingdom === 'plantae' || gbifKingdom === 'fungi') return true;
+    if (raw === 'plants' || raw === 'fungi') return true;
+    if (!raw && /버섯|곰팡이|균근|민들레|나무|진달래|개나리|소나무|벚나무|코스모스|고사리|이끼|풀|꽃|수목|단풍|바오밥|라플레시아|파리지옥|몬스테라|세쿼이아/.test(name)) {
+      return true;
+    }
+    return false;
+  }, [specimen.category, specimen.koreanName, gbifData?.kingdom]);
+
   // Stop sound on unmount
   React.useEffect(() => {
     return () => {
@@ -354,9 +443,16 @@ export const DetailView: React.FC<DetailViewProps> = ({
       if (undoTimerRef.current) {
         window.clearTimeout(undoTimerRef.current);
       }
+      if (coverUndoTimerRef.current) {
+        window.clearTimeout(coverUndoTimerRef.current);
+      }
       stopAnySynthesizedSound();
     };
   }, []);
+
+  // Fetch xeno-canto first (independent of inatData?.id), then fall back to iNaturalist audio if no xeno-canto track found
+  const xcCheckedSciRef = useRef<string>('');
+  const xcFoundAudioRef = useRef<boolean>(false);
 
   React.useEffect(() => {
     if (audioRef.current) {
@@ -368,23 +464,92 @@ export const DetailView: React.FC<DetailViewProps> = ({
     setAudioCurrentTime(0);
     setAudioDuration(0);
 
-    const curated = getCuratedBioAudio(specimen.koreanName, specimen.category);
-    // Use curated track ONLY when a verified recording URL exists (never synth fallback)
-    setAudioData(curated?.url && curated.type === 'recording' ? curated : null);
+    // 식물·균류 등 비발성 생물군은 오디오를 조회하거나 표시하지 않음
+    if (isNonVocalByMeta) {
+      setAudioData(null);
+      setIsLoadingAudio(false);
+      xcCheckedSciRef.current = '';
+      xcFoundAudioRef.current = false;
+      return;
+    }
 
-    if (!specimen.scientificName) return;
+    if (!specimen.scientificName) {
+      setAudioData(null);
+      setIsLoadingAudio(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 7000);
     let isMounted = true;
+
+    const tryInatAudio = async () => {
+      if (!inatData?.id) return;
+      setIsLoadingAudio(true);
+      try {
+        const res = await fetch(
+          `https://api.inaturalist.org/v1/observations?taxon_id=${inatData.id}&sounds=true&sound_license=cc0,cc-by&per_page=10`,
+          { signal: controller.signal }
+        );
+        if (!res.ok) return;
+        const soundRes = await res.json();
+        if (!isMounted) return;
+        const results = Array.isArray(soundRes?.results) ? soundRes.results : [];
+        let validSound: any = null;
+        for (const obs of results) {
+          const candidate = Array.isArray(obs?.sounds)
+            ? obs.sounds.find((s: any) => s?.file_url && isCommercialOpenLicense(s.license_code))
+            : null;
+          if (candidate) {
+            validSound = candidate;
+            break;
+          }
+        }
+        if (validSound?.file_url) {
+          const licText = String(validSound.license_code || '').toUpperCase();
+          setAudioData({
+            url: validSound.file_url,
+            title: `${specimen.koreanName} 야생 생태 녹음`,
+            source: `iNaturalist (${licText})`,
+            author: validSound.attribution || `녹음 © 관찰자 · ${licText} · iNaturalist`,
+            type: 'recording',
+            description: '',
+          });
+        }
+      } catch {
+        // Ignore abort / CORS / network errors cleanly
+      } finally {
+        if (isMounted) setIsLoadingAudio(false);
+      }
+    };
+
+    if (xcCheckedSciRef.current === specimen.scientificName) {
+      if (!xcFoundAudioRef.current && inatData?.id) {
+        tryInatAudio();
+      }
+      return () => {
+        isMounted = false;
+        window.clearTimeout(timer);
+        controller.abort();
+      };
+    }
+
+    setAudioData(null);
+    xcFoundAudioRef.current = false;
     setIsLoadingAudio(true);
 
-    // Try xeno-canto REST API for specific real bird/wildlife vocalization recordings (CC0 / CC BY only)
-    fetch(`https://xeno-canto.org/api/2/recordings?query=${encodeURIComponent(specimen.scientificName)}`)
-      .then((res) => res.json())
+    fetch(`https://xeno-canto.org/api/2/recordings?query=${encodeURIComponent(specimen.scientificName)}`, {
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!isMounted) return;
+        xcCheckedSciRef.current = specimen.scientificName || '';
         const validRec = Array.isArray(data?.recordings)
           ? data.recordings.find((r: any) => r?.file && isXenoCantoCommercialLicense(r.lic))
           : null;
         if (validRec) {
+          xcFoundAudioRef.current = true;
           const rawUrl = validRec.file.startsWith('//') ? `https:${validRec.file}` : validRec.file;
           const licBadge = String(validRec.lic || '').toLowerCase().includes('zero') || String(validRec.lic || '').toLowerCase().includes('cc0')
             ? 'CC0'
@@ -393,46 +558,17 @@ export const DetailView: React.FC<DetailViewProps> = ({
             url: rawUrl,
             title: `${specimen.koreanName} (${validRec.en || validRec.gen || '야생 녹음'}) - ${validRec.type || '울음소리'}`,
             source: `xeno-canto (XC${validRec.id} · ${licBadge})`,
-            author: validRec.rec ? `녹음자: ${validRec.rec} (${validRec.cnt || '야생 현장'})` : `xeno-canto 자연음향 (${licBadge})`,
+            author: validRec.rec ? `녹음 © ${validRec.rec}` : `xeno-canto 자연음향 (${licBadge})`,
             type: 'recording',
-            description: curated?.description || '',
+            description: '',
           });
           return;
         }
-
-        // Fallback to iNaturalist sound observations strictly filtered to CC0 / CC BY
-        if (inatData?.id) {
-          return fetch(`https://api.inaturalist.org/v1/observations?taxon_id=${inatData.id}&sounds=true&sound_license=cc0,cc-by&per_page=10`)
-            .then((res) => res.json())
-            .then((soundRes) => {
-              if (!isMounted) return;
-              const results = Array.isArray(soundRes?.results) ? soundRes.results : [];
-              let validSound: any = null;
-              for (const obs of results) {
-                const candidate = Array.isArray(obs?.sounds)
-                  ? obs.sounds.find((s: any) => s?.file_url && isCommercialOpenLicense(s.license_code))
-                  : null;
-                if (candidate) {
-                  validSound = candidate;
-                  break;
-                }
-              }
-              if (validSound?.file_url) {
-                const licText = String(validSound.license_code || '').toUpperCase();
-                setAudioData({
-                  url: validSound.file_url,
-                  title: `${specimen.koreanName} 야생 생태 녹음`,
-                  source: `iNaturalist (${licText})`,
-                  author: validSound.attribution || `iNaturalist Community (${licText})`,
-                  type: 'recording',
-                  description: curated?.description || '',
-                });
-              }
-            });
-        }
+        return tryInatAudio();
       })
       .catch(() => {
-        // Keep null if no CC0 / CC BY recording is available
+        xcCheckedSciRef.current = specimen.scientificName || '';
+        return tryInatAudio();
       })
       .finally(() => {
         if (isMounted) setIsLoadingAudio(false);
@@ -440,23 +576,28 @@ export const DetailView: React.FC<DetailViewProps> = ({
 
     return () => {
       isMounted = false;
+      window.clearTimeout(timer);
+      controller.abort();
     };
-  }, [specimen.scientificName, specimen.category, specimen.koreanName, inatData?.id]);
+  }, [specimen.scientificName, specimen.category, specimen.koreanName, inatData?.id, isNonVocalByMeta]);
 
   const handlePlayAudio = () => {
-    if (audioRef.current && audioData?.url) {
-      audioRef.current.play().then(() => {
-        setIsPlayingAudio(true);
-      }).catch(() => {
-        setIsPlayingAudio(false);
-      });
+    if (!audioRef.current || !audioData?.url) {
+      setIsPlayingAudio(false);
+      return;
     }
+    audioRef.current.play().then(() => {
+      setIsPlayingAudio(true);
+    }).catch(() => {
+      setIsPlayingAudio(false);
+    });
   };
 
   const handlePauseAudio = () => {
     if (audioRef.current) {
       audioRef.current.pause();
     }
+    stopAnySynthesizedSound();
     setIsPlayingAudio(false);
   };
 
@@ -465,6 +606,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
     }
+    stopAnySynthesizedSound();
     setIsPlayingAudio(false);
     setAudioCurrentTime(0);
   };
@@ -483,6 +625,8 @@ export const DetailView: React.FC<DetailViewProps> = ({
       return;
     }
 
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 7500);
     let isMounted = true;
     setIsLoadingInat(true);
     setInatData(null);
@@ -490,20 +634,19 @@ export const DetailView: React.FC<DetailViewProps> = ({
     setIsHistogramSettled(false);
     setLiveSeasonHeadline(null);
     const lang = userStats?.language || 'ko';
-    
-    // Fetch iNaturalist with user selected language locale
-    fetch(`https://api.inaturalist.org/v1/taxa?q=${encodeURIComponent(query)}&locale=${lang}`)
-      .then((res) => res.json())
+
+    fetch(`https://api.inaturalist.org/v1/taxa?q=${encodeURIComponent(query)}&locale=${lang}`, {
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`iNat HTTP ${res.status}`))))
       .then((data) => {
         if (!isMounted) return;
-        if (data.results && data.results.length > 0) {
-          // Find the most exact match, otherwise just use the first result
-          const exactMatch = data.results.find((r: any) => 
-            (specimen.scientificName && (r?.name || '').toLowerCase() === specimen.scientificName.toLowerCase()) || 
+        if (data?.results && data.results.length > 0) {
+          const exactMatch = data.results.find((r: any) =>
+            (specimen.scientificName && (r?.name || '').toLowerCase() === specimen.scientificName.toLowerCase()) ||
             (r?.preferred_common_name && specimen.koreanName && r.preferred_common_name.includes(specimen.koreanName))
           );
           const chosen = exactMatch || data.results[0];
-          // Strip non-commercial / restricted iNaturalist default_photo so only CC0/CC BY media is ever retained
           const sanitizedTaxon = chosen?.default_photo && !isCommercialOpenLicense(chosen.default_photo.license_code)
             ? { ...chosen, default_photo: undefined }
             : chosen;
@@ -515,32 +658,36 @@ export const DetailView: React.FC<DetailViewProps> = ({
           setIsHistogramSettled(true);
         }
       })
-      .catch((err) => {
-        console.error('Failed to fetch iNaturalist data:', err);
+      .catch(() => {
         if (isMounted) setIsHistogramSettled(true);
       })
       .finally(() => {
         if (isMounted) setIsLoadingInat(false);
       });
 
-    // Fetch GBIF
     if (specimen.scientificName) {
-      fetch(`https://api.gbif.org/v1/species/match?name=${encodeURIComponent(specimen.scientificName)}`)
-        .then(res => res.json())
-        .then(data => {
+      fetch(`https://api.gbif.org/v1/species/match?name=${encodeURIComponent(specimen.scientificName)}`, {
+        signal: controller.signal,
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
           if (!isMounted) return;
           if (data && data.usageKey) {
             setGbifData(data);
           }
         })
-        .catch(err => console.error('Failed to fetch GBIF data:', err));
+        .catch(() => {});
     }
 
-    // Fetch Wikipedia REST summary in user language for authentic taxonomy & species description
     const wikiLang = ['ko', 'en', 'ja', 'zh', 'fr', 'es', 'de'].includes(lang) ? lang : 'en';
-    const wikiQueryName = lang === 'en' ? (specimen.englishName || specimen.scientificName || specimen.koreanName) : (specimen.koreanName || specimen.scientificName);
+    const wikiQueryName =
+      lang === 'ko'
+        ? (specimen.koreanName || specimen.scientificName)
+        : (specimen.scientificName || specimen.englishName || specimen.koreanName);
     if (wikiQueryName) {
-      fetch(`https://${wikiLang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wikiQueryName)}`)
+      fetch(`https://${wikiLang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wikiQueryName)}`, {
+        signal: controller.signal,
+      })
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
           if (!isMounted) return;
@@ -553,6 +700,8 @@ export const DetailView: React.FC<DetailViewProps> = ({
 
     return () => {
       isMounted = false;
+      window.clearTimeout(timer);
+      controller.abort();
     };
   }, [specimen.scientificName, specimen.koreanName, userStats?.language]);
 
@@ -601,18 +750,23 @@ export const DetailView: React.FC<DetailViewProps> = ({
         if (resData?.success && resData?.data) {
           const isDataValidated = validateSpecimenEcologyData(resData.data, specimen);
           if (isDataValidated) {
+            const isAiSource = !resData.isFallback;
             const validatedData: SpeciesEcologyDetail = {
               ...resData.data,
-              isDataValidated: true,
+              isDataValidated: isAiSource,
               taxonId: resData.data.taxonId || specimen.taxonId || specimen.id,
             };
-            clientEcologyDetailsCache.set(cacheKey, validatedData);
+            if (isAiSource) {
+              clientEcologyDetailsCache.set(cacheKey, validatedData);
+            }
+            setIsEcologyDetailAi(isAiSource);
             setLiveEcologyDetail(validatedData);
-            if (onUpdateSpecimen && !specimen.isDataValidated) {
+            if (onUpdateSpecimen && isAiSource && !specimen.isDataValidated) {
               onUpdateSpecimen({ ...specimen, isDataValidated: true });
             }
           } else {
             console.warn('[Pipeline Verification] Rejected mismatched AI metadata for:', specimen.koreanName);
+            setIsEcologyDetailAi(false);
             setLiveEcologyDetail(null);
           }
         }
@@ -632,37 +786,45 @@ export const DetailView: React.FC<DetailViewProps> = ({
   // Fetch real iNaturalist phenology monthly histogram & ancestors taxonomy chain when inatData is available
   React.useEffect(() => {
     if (!inatData?.id) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 7500);
     let isMounted = true;
     setIsHistogramSettled(false);
 
     // 1. Monthly observation histogram
-    fetch(`https://api.inaturalist.org/v1/observations/histogram?taxon_id=${inatData.id}&date_field=observed`)
-      .then((res) => res.json())
+    fetch(`https://api.inaturalist.org/v1/observations/histogram?taxon_id=${inatData.id}&date_field=observed`, {
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!isMounted) return;
         if (data?.results?.month_of_year) {
           setInatHistogram(data.results.month_of_year);
         }
       })
-      .catch((err) => console.error('Failed to fetch iNaturalist histogram:', err))
+      .catch(() => {})
       .finally(() => {
         if (isMounted) setIsHistogramSettled(true);
       });
 
     // 2. Ancestors taxonomy chain
     const lang = userStats?.language || 'ko';
-    fetch(`https://api.inaturalist.org/v1/taxa/${inatData.id}?locale=${lang}`)
-      .then((res) => res.json())
+    fetch(`https://api.inaturalist.org/v1/taxa/${inatData.id}?locale=${lang}`, {
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!isMounted) return;
         if (data?.results?.[0]?.ancestors) {
           setInatAncestors(data.results[0].ancestors);
         }
       })
-      .catch((err) => console.error('Failed to fetch iNaturalist ancestors:', err));
+      .catch(() => {});
 
     return () => {
       isMounted = false;
+      window.clearTimeout(timer);
+      controller.abort();
     };
   }, [inatData?.id, userStats?.language]);
 
@@ -677,17 +839,17 @@ export const DetailView: React.FC<DetailViewProps> = ({
     return [
       {
         id: 'sample-obs-1',
-        date: '2026.08.12',
-        time: '오전 10:15',
-        location: specimen.locationCoord?.name || '야외 생태 서식지',
-        weather: '☀️ 맑음',
-        temperature: '24°C',
+        date: '',
+        time: '',
+        location: specimen.locationCoord?.name || specimen.habitatType || '자연 서식지',
+        weather: '',
+        temperature: '',
         photoUrl: specimen.originalImage || specimen.stickerImage || '',
         isRepresentative: true,
-        memo: '대표 관찰 사진 포착',
+        memo: '',
       },
     ];
-  }, [specimen.observations, specimen.locationCoord?.name, specimen.originalImage, specimen.stickerImage]);
+  }, [specimen.observations, specimen.locationCoord?.name, specimen.habitatType, specimen.originalImage, specimen.stickerImage]);
 
   const sortedObservations = useMemo(() => {
     if (rawObservations.length === 0) return rawObservations;
@@ -712,8 +874,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     if (displayObservations.length >= 12) {
-      setActionToast('표본 사진은 최대 12장까지 등록할 수 있습니다.');
-      setTimeout(() => setActionToast(null), 2200);
+      triggerActionToast('표본 사진은 최대 12장까지 등록할 수 있습니다.');
       return;
     }
     try {
@@ -815,13 +976,13 @@ export const DetailView: React.FC<DetailViewProps> = ({
     displayObservations[selectedObservationIndex] ||
     displayObservations[0] || {
       id: 'default-obs',
-      date: '2026.08.17',
-      time: '14:30',
-      location: specimen.locationCoord?.name || '서울숲 생태원',
-      weather: '☀️ 맑음',
-      temperature: '24°C',
+      date: '',
+      time: '',
+      location: specimen.locationCoord?.name || specimen.habitatType || '자연 서식지',
+      weather: '',
+      temperature: '',
       photoUrl: specimen.originalImage || specimen.stickerImage || '',
-      memo: '자연 서식지에서 포착된 개체입니다.',
+      memo: '',
     };
 
   const totalPhotosCount = displayObservations.length;
@@ -880,44 +1041,61 @@ export const DetailView: React.FC<DetailViewProps> = ({
     [specimen, ecoDetail]
   );
 
-  // Real Multimodal Gemini Vision Art & Field Note Correlation Fetch
+  // Real Multimodal Gemini Vision Art & Field Note Correlation Fetch (converts local/relative/blob images to base64)
   React.useEffect(() => {
     let isMounted = true;
     const photoUrl = activeObs?.photoUrl || specimen.originalImage || specimen.stickerImage;
-    if (!photoUrl) return;
+    setLivePhotoArtScore(null);
+    setIsPhotoArtAi(false);
+    if (!photoUrl) {
+      setIsLoadingPhotoArt(false);
+      return;
+    }
 
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 25000);
     setIsLoadingPhotoArt(true);
-    fetch('/api/analyze-photo-art', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        photoUrl,
-        koreanName: specimen.koreanName,
-        scientificName: specimen.scientificName,
-        category: specimen.category,
-        fieldNotes: activeObs?.memo || specimen.notes || '',
-        location: activeObs?.location || specimen.locationCoord?.name || '',
-        habitatType: activeObs?.detectedHabitatName || specimen.habitatType || '',
-        weather: activeObs?.weather || '',
-        date: activeObs?.date || '',
-      }),
-    })
-      .then((res) => res.json())
-      .then((resData) => {
+
+    (async () => {
+      try {
+        const encoded = await imageUrlToBase64(photoUrl);
+        if (!isMounted) return;
+        const res = await fetch('/api/analyze-photo-art', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            imageBase64: encoded?.base64,
+            photoUrl: encoded?.base64 ? undefined : photoUrl,
+            mimeType: encoded?.mimeType || 'image/jpeg',
+            koreanName: specimen.koreanName,
+            scientificName: specimen.scientificName,
+            category: specimen.category,
+            fieldNotes: activeObs?.memo || specimen.notes || '',
+            location: activeObs?.location || specimen.locationCoord?.name || '',
+            habitatType: activeObs?.detectedHabitatName || specimen.habitatType || '',
+            weather: activeObs?.weather || '',
+            date: activeObs?.date || '',
+          }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const resData = await res.json();
         if (!isMounted) return;
         if (resData?.success && resData.data) {
+          setIsPhotoArtAi(!resData.isFallback);
           setLivePhotoArtScore(resData.data);
         }
-      })
-      .catch((err) => {
+      } catch (err) {
         console.warn('Live photo art score fetch error:', err);
-      })
-      .finally(() => {
+      } finally {
         if (isMounted) setIsLoadingPhotoArt(false);
-      });
+      }
+    })();
 
     return () => {
       isMounted = false;
+      window.clearTimeout(timer);
+      controller.abort();
     };
   }, [
     activeObs?.photoUrl,
@@ -927,6 +1105,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
     specimen.koreanName,
     specimen.scientificName,
     selectedObservationIndex,
+    photoArtRetryTick,
   ]);
 
   // Calculate unique Composition Art Score for THIS specific observation
@@ -950,53 +1129,71 @@ export const DetailView: React.FC<DetailViewProps> = ({
     const targetMatchRate =
       livePhotoArtScore?.targetMatchRate ?? (isSubjectMatched ? 88 : 28);
 
-    // 4-Axis Raw Scores (0~25 pts each, total 100) - strictly penalized if mismatched
-    const clamp25 = (v: number) => Math.min(25, Math.max(0, Math.round(v)));
-    const hasV4Fields = livePhotoArtScore?.scale !== undefined || livePhotoArtScore?.gaze !== undefined;
+    // 4-Axis Scores (0~100 pts each; total = arithmetic mean of the 4 items)
+    const clamp100 = (v: number) => Math.min(100, Math.max(0, Math.round(v)));
+    const savedDetails = activeObs?.photoScoreDetails;
+    const rawAxes = [
+      livePhotoArtScore?.scale,
+      livePhotoArtScore?.gaze,
+      livePhotoArtScore?.background,
+      livePhotoArtScore?.sharpness,
+    ].filter((n): n is number => typeof n === 'number' && !Number.isNaN(n));
+    const looksLegacy25 =
+      rawAxes.length > 0 &&
+      Math.max(...rawAxes) <= 25 &&
+      (livePhotoArtScore?.total === undefined || livePhotoArtScore.total > 25);
 
-    const scale =
-      livePhotoArtScore?.scale !== undefined
-        ? clamp25(livePhotoArtScore.scale)
-        : livePhotoArtScore?.framing !== undefined
-        ? clamp25(livePhotoArtScore.framing * 1.25)
-        : isSubjectMatched
-        ? 19 + ((posHash >> 10) % 6)
-        : 8 + ((posHash >> 10) % 4);
+    const resolveAxis = (liveVal: unknown, legacy20Val: unknown, savedVal: number | undefined, fallbackVal: number) => {
+      let raw: number;
+      if (typeof liveVal === 'number' && !Number.isNaN(liveVal)) {
+        raw = looksLegacy25 ? liveVal * 4 : liveVal;
+      } else if (typeof legacy20Val === 'number' && !Number.isNaN(legacy20Val)) {
+        raw = legacy20Val * 5;
+      } else if (typeof savedVal === 'number' && !Number.isNaN(savedVal)) {
+        raw = savedVal <= 25 ? savedVal * 4 : savedVal;
+      } else {
+        raw = fallbackVal;
+      }
+      const clamped = clamp100(raw);
+      return isSubjectMatched ? clamped : Math.min(44, clamped);
+    };
 
-    const gaze =
-      livePhotoArtScore?.gaze !== undefined
-        ? clamp25(livePhotoArtScore.gaze)
-        : livePhotoArtScore?.pose !== undefined
-        ? clamp25(livePhotoArtScore.pose * 1.25)
-        : isSubjectMatched
-        ? 19 + ((posHash + 0) % 6)
-        : 8 + ((posHash + 0) % 4);
+    const rawScale = resolveAxis(
+      livePhotoArtScore?.scale,
+      livePhotoArtScore?.framing,
+      savedDetails?.scale,
+      isSubjectMatched ? 76 + ((posHash >> 10) % 20) : 28 + ((posHash >> 10) % 14)
+    );
+    const rawGaze = resolveAxis(
+      livePhotoArtScore?.gaze,
+      livePhotoArtScore?.pose,
+      savedDetails?.gaze,
+      isSubjectMatched ? 76 + (posHash % 20) : 28 + (posHash % 14)
+    );
+    const rawBackground = resolveAxis(
+      livePhotoArtScore?.background,
+      undefined,
+      savedDetails?.background,
+      isSubjectMatched ? 74 + ((posHash >> 6) % 20) : 26 + ((posHash >> 6) % 14)
+    );
+    const rawSharpness = resolveAxis(
+      livePhotoArtScore?.sharpness,
+      undefined,
+      savedDetails?.sharpness,
+      isSubjectMatched ? 78 + ((posHash >> 8) % 20) : 28 + ((posHash >> 8) % 14)
+    );
 
-    const background =
-      livePhotoArtScore?.background !== undefined
-        ? clamp25(hasV4Fields ? livePhotoArtScore.background : livePhotoArtScore.background * 1.25)
-        : isSubjectMatched
-        ? 18 + ((posHash >> 6) % 6)
-        : 7 + ((posHash >> 6) % 4);
+    const scale = rawScale;
+    const gaze = rawGaze;
+    const background = rawBackground;
+    const sharpness = rawSharpness;
 
-    const sharpness =
-      livePhotoArtScore?.sharpness !== undefined
-        ? clamp25(hasV4Fields ? livePhotoArtScore.sharpness : livePhotoArtScore.sharpness * 1.25)
-        : isSubjectMatched
-        ? 19 + ((posHash >> 8) % 6)
-        : 7 + ((posHash >> 8) % 4);
+    const scalePct = scale;
+    const gazePct = gaze;
+    const backgroundPct = background;
+    const sharpnessPct = sharpness;
 
-    // Convert each 0~25 score to 0~100 scale for the 4 ring gauges
-    const scalePct = Math.min(100, scale * 4);
-    const gazePct = Math.min(100, gaze * 4);
-    const backgroundPct = Math.min(100, background * 4);
-    const sharpnessPct = Math.min(100, sharpness * 4);
-
-    const total =
-      livePhotoArtScore?.total !== undefined
-        ? (isSubjectMatched ? livePhotoArtScore.total : Math.min(45, livePhotoArtScore.total))
-        : Math.min(100, scale + gaze + background + sharpness);
-
+    const total = Math.round((scale + gaze + background + sharpness) / 4);
     const grade: 'S' | 'A' | 'B' | 'C' | 'D' | 'F' = computePhotoGrade(total);
 
     const fieldNoteCorrelation =
@@ -1245,12 +1442,12 @@ export const DetailView: React.FC<DetailViewProps> = ({
     const lightingDetail =
       '자연 채광 하에서 피사체의 미세 디테일과 배경 분리도가 우수하게 표현되었습니다.';
 
-    // 4-axis Radar Data (배율 · 시선 · 배경 · 선명도, 각 25점 만점)
+    // 4-axis Radar Data (배율 · 시선 · 배경 · 선명도, 각 100점 만점)
     const radarData = [
-      { label: '배율', value: scale, fullMark: 25 },
-      { label: '시선', value: gaze, fullMark: 25 },
-      { label: '배경', value: background, fullMark: 25 },
-      { label: '선명도', value: sharpness, fullMark: 25 },
+      { label: '배율', value: scale, fullMark: 100 },
+      { label: '시선', value: gaze, fullMark: 100 },
+      { label: '배경', value: background, fullMark: 100 },
+      { label: '선명도', value: sharpness, fullMark: 100 },
     ];
 
     return {
@@ -1331,7 +1528,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
   const isRepresentativeCover =
     repIndexInDisplay >= 0 && selectedObservationIndex === repIndexInDisplay;
 
-  // Set active photo as the single representative cover (optional targetIdx)
+  // Set active photo as the single representative cover (C-06c with 5-second Undo)
   const handleSetAsRepresentativeCover = (targetIdx?: number) => {
     if (!onUpdateSpecimen) return;
 
@@ -1340,6 +1537,13 @@ export const DetailView: React.FC<DetailViewProps> = ({
 
     const chosenObs = displayObservations[idxToSet];
     if (!chosenObs) return;
+
+    const prevSnapshot = {
+      observations: specimen.observations ? [...specimen.observations] : [...displayObservations],
+      originalImage: specimen.originalImage,
+      stickerImage: specimen.stickerImage,
+      prevIndex: idxToSet,
+    };
 
     const normalized = normalizeSpecimenObservations(
       displayObservations,
@@ -1362,8 +1566,94 @@ export const DetailView: React.FC<DetailViewProps> = ({
 
     onUpdateSpecimen(updated);
     setSelectedObservationIndex(0);
-    setShowCoverSetToast(true);
-    setTimeout(() => setShowCoverSetToast(false), 1800);
+    setShowPhotoActions(false);
+    setUndoPhotoState(null);
+    setUndoCoverState(prevSnapshot);
+    if (coverUndoTimerRef.current) window.clearTimeout(coverUndoTimerRef.current);
+    coverUndoTimerRef.current = window.setTimeout(() => {
+      setUndoCoverState(null);
+    }, 5000);
+  };
+
+  const handleUndoCoverChange = () => {
+    if (!undoCoverState || !onUpdateSpecimen) return;
+    if (coverUndoTimerRef.current) window.clearTimeout(coverUndoTimerRef.current);
+    onUpdateSpecimen({
+      ...specimen,
+      observations: undoCoverState.observations,
+      originalImage: undoCoverState.originalImage,
+      stickerImage: undoCoverState.stickerImage,
+    });
+    setSelectedObservationIndex(undoCoverState.prevIndex);
+    setUndoCoverState(null);
+  };
+
+  const handleDirectDownloadCurrentPhoto = () => {
+    const imgUrl = currentObsPhoto;
+    if (!imgUrl) return;
+    const isPro = Boolean(userStats?.isProUser);
+    const fileBase = `moalog-${specimen.koreanName}-${selectedObservationIndex + 1}`;
+    const triggerDownload = (href: string, ext: string) => {
+      const link = document.createElement('a');
+      link.href = href;
+      link.download = `${fileBase}.${ext}`;
+      link.target = '_blank';
+      link.rel = 'noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    };
+
+    if (isPro) {
+      triggerDownload(imgUrl, 'png');
+      triggerActionToast('원본 화질로 기기에 저장했어요');
+      return;
+    }
+
+    // 무료 회원: 최대 변 1600px 표준 화질 저장 + 클릭 가능한 이용권 안내 토스트
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const maxEdge = 1600;
+        let { width, height } = img;
+        if (width > maxEdge || height > maxEdge) {
+          if (width >= height) {
+            height = Math.round((height * maxEdge) / width);
+            width = maxEdge;
+          } else {
+            width = Math.round((width * maxEdge) / height);
+            height = maxEdge;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          triggerDownload(canvas.toDataURL('image/jpeg', 0.9), 'jpg');
+        } else {
+          triggerDownload(imgUrl, 'png');
+        }
+      } catch {
+        triggerDownload(imgUrl, 'png');
+      }
+      triggerActionToast(
+        '표준 화질로 저장했어요 · 원본은 이용권으로',
+        () => onOpenSubscriptionModal?.('general'),
+        3600
+      );
+    };
+    img.onerror = () => {
+      triggerDownload(imgUrl, 'png');
+      triggerActionToast(
+        '표준 화질로 저장했어요 · 원본은 이용권으로',
+        () => onOpenSubscriptionModal?.('general'),
+        3600
+      );
+    };
+    img.src = imgUrl;
   };
 
   // Toggle Live Photo (독립 버튼 동작)
@@ -1420,61 +1710,51 @@ export const DetailView: React.FC<DetailViewProps> = ({
   const kingdomString =
     taxonomyList.find((t) => t.endsWith('계')) || (isPlant ? '식물계' : isFungi ? '균계' : '동물계');
 
-  // Specific size or physical stats
+  // Specific size or physical stats (never fabricate arbitrary cm ranges)
   const traitList = specimen.traitChips || [];
   const speciesSizeText =
     ecoDetail?.size ||
     traitList.find((t) => (t || '').includes('cm') || (t || '').includes('mm') || (t || '').includes('m') || (t || '').includes('길이') || (t || '').includes('초장')) ||
-    (isPlant ? '초장 약 15~50cm' : isInsect ? '체장 약 2~5cm' : isFish ? '전장 약 10~30cm' : isMammal ? '체장 약 40~70cm' : isBird ? '몸길이 약 27~28cm' : '표준 치수');
+    (isLoadingEcologyDetail ? '규격 정보 조회 중' : '개체별 상이 (미등록)');
 
   // Diet and enemies / interactions
   const dietText =
     ecoDetail?.dietAndBehavior ||
-    (isPlant
-      ? '광합성을 통한 영양 생성, 곤충 및 바람을 통한 수분(Pollination)'
+    (isLoadingEcologyDetail
+      ? '생태 및 섭식 정보를 분석하고 있어요.'
+      : isPlant
+      ? '광합성으로 양분을 생성하는 식물군입니다.'
       : isFungi
-      ? '유기물 부생 및 공생 분해 영양 흡수'
-      : isFish
-      ? '수생 곤충, 조류, 소형 치어 섭식'
-      : isInsect
-      ? '식물 즙액, 꽃꿀, 잎 섭식 또는 소형 곤충 포식'
-      : isMammal
-      ? '식물 열매, 뿌리, 소동물 포식'
-      : isBird
-      ? '소형 어류, 포유류, 곤충, 과실 채식'
-      : '초식, 육식 또는 잡식성 섭식');
+      ? '유기물을 분해하거나 공생하여 양분을 얻는 균류입니다.'
+      : '상세 섭식 정보 미등록');
 
   const enemiesText =
     isBird
-      ? '새매 · 황조롱이, 대형 맹금류, 길고양이, 서식지 축소'
+      ? '맹금류 등 상위 포식자 및 서식 환경 변화'
       : isPlant
-      ? '초식 곤충류, 달팽이, 설치류, 제초 및 환경 훼손'
+      ? '초식 동물 및 병해충, 서식 환경 변화'
       : isFungi
-      ? '균식성 곤충, 설치류, 건조 기후'
+      ? '균식성 동물 및 건조·환경 변화'
       : isFish
-      ? '왜가리, 물총새, 수달, 외래 어종, 수질 오염'
+      ? '대형 수생 포식자 및 수질 변화'
       : isInsect
-      ? '식충 조류, 거미류, 사마귀, 개구리'
-      : '상위 포식자, 대형 식육목 동물, 로드킬, 서식지 단편화';
+      ? '조류·거미 등 포식자'
+      : '상위 포식자 및 서식 환경 변화';
 
   // Habitat / Seasonality
-  const seasonText = ecoDetail?.seasonality || '연중 관찰가능 (사계절 자생/상주)';
+  const seasonText = ecoDetail?.seasonality || (isLoadingEcologyDetail ? '관찰 시기 확인 중' : '관찰 시기 통계 확인 필요');
   const habitatRangeText =
     specimen.habitatType ||
     ecoDetail?.habitat ||
-    (isPlant
-      ? '자생 산림 ~ 도심 녹지 및 습지'
-      : isFish
-      ? '청정 하천 수계 ~ 호소 및 연안 해역'
-      : '전국 및 글로벌 서식지 전역');
-  const populationText = detailGlobalProfile.hasConservationData && ecoDetail?.status ? ecoDetail.status : '야생 서식 분포';
+    (isLoadingEcologyDetail ? '서식 환경 확인 중' : '자연 서식지');
+  const populationText = detailGlobalProfile.hasConservationData && ecoDetail?.status ? ecoDetail.status : '보전 등급 별도 미지정';
 
   // Core Tag Chips for Step 1 UI
   const primaryTags = [
-    { label: isPlant ? '자생식물' : isFungi ? '균류' : isFish ? '어류' : isInsect ? '곤충류' : isMammal ? '포유류' : isHerptile ? '양서파충류' : '조류', section: 'habitat' },
-    { label: orderString || (isPlant ? '속씨식물' : isFungi ? '주름버섯목' : isFish ? '잉어목' : isInsect ? '곤충강' : isMammal ? '포유강' : '수리목/참새목'), section: 'taxonomy' },
+    { label: isPlant ? '식물' : isFungi ? '균류' : isFish ? '어류' : isInsect ? '곤충류' : isMammal ? '포유류' : isHerptile ? '양서파충류' : '조류', section: 'habitat' },
+    { label: orderString || (isPlant ? '식물 분류군' : isFungi ? '균류 분류군' : isFish ? '어류 분류군' : isInsect ? '곤충 분류군' : isMammal ? '포유류 분류군' : '조류 분류군'), section: 'taxonomy' },
     {
-      label: isPlant ? '광합성' : isFungi ? '분해자' : isFish ? '어식/잡식' : isInsect ? '식성' : isMammal ? '잡식성' : '포식/잡식',
+      label: isPlant ? '광합성' : isFungi ? '분해·공생' : isFish ? '수생 서식' : isInsect ? '곤충 생태' : isMammal ? '포유 생태' : '야생 생태',
       section: 'diet',
     },
     { label: speciesSizeText.split(' ')[1] || speciesSizeText, section: 'size' },
@@ -1488,23 +1768,23 @@ export const DetailView: React.FC<DetailViewProps> = ({
         : 0
     );
     const totalHistObs = rawHistCounts.reduce((acc, v) => acc + v, 0);
-    const fallbackCurve = isPlant
-      ? [4, 6, 12, 24, 30, 32, 34, 68, 100, 26, 20, 14]
-      : isInsect
-      ? [2, 3, 8, 22, 48, 76, 94, 100, 82, 38, 10, 3]
-      : [42, 48, 64, 78, 88, 72, 66, 70, 82, 92, 68, 46];
-    const monthCounts = totalHistObs > 0 ? rawHistCounts : fallbackCurve;
-    const maxMonthCount = Math.max(...monthCounts, 1);
+    const hasRealHistogram = totalHistObs > 0;
+    const monthCounts = rawHistCounts;
+    const maxMonthCount = hasRealHistogram ? Math.max(...monthCounts, 1) : 1;
 
     let peakMonthIdx = 0;
-    monthCounts.forEach((c, idx) => {
-      if (c > monthCounts[peakMonthIdx]) peakMonthIdx = idx;
-    });
-    const peakMonthNum = peakMonthIdx + 1;
-    const activeMonths = monthCounts
-      .map((c, idx) => (c / maxMonthCount >= 0.65 ? idx + 1 : 0))
-      .filter((m) => m > 0);
-    const curMonthRatio = monthCounts[currentMonthNum - 1] / maxMonthCount;
+    if (hasRealHistogram) {
+      monthCounts.forEach((c, idx) => {
+        if (c > monthCounts[peakMonthIdx]) peakMonthIdx = idx;
+      });
+    }
+    const peakMonthNum = hasRealHistogram ? peakMonthIdx + 1 : 0;
+    const activeMonths = hasRealHistogram
+      ? monthCounts
+          .map((c, idx) => (c / maxMonthCount >= 0.65 ? idx + 1 : 0))
+          .filter((m) => m > 0)
+      : [];
+    const curMonthRatio = hasRealHistogram ? monthCounts[currentMonthNum - 1] / maxMonthCount : 0;
     const currentActivityLevel: 'high' | 'moderate' | 'low' =
       curMonthRatio >= 0.65 ? 'high' : curMonthRatio >= 0.2 ? 'moderate' : 'low';
 
@@ -1515,12 +1795,13 @@ export const DetailView: React.FC<DetailViewProps> = ({
       peakMonthNum,
       activeMonths,
       totalHistObs,
+      hasRealHistogram,
       currentActivityLevel,
     };
-  }, [inatHistogram, isPlant, isInsect]);
+  }, [inatHistogram]);
 
   React.useEffect(() => {
-    if (!isHistogramSettled || isLoadingEcologyDetail) return;
+    if (!isHistogramSettled || isLoadingEcologyDetail || !observationSeasonStats.hasRealHistogram) return;
     const speciesKeyName = (specimen.koreanName || specimen.scientificName || '').trim().toLowerCase();
     if (!speciesKeyName) return;
 
@@ -1661,30 +1942,30 @@ export const DetailView: React.FC<DetailViewProps> = ({
         transition={{ duration: 0.22 }}
         className="fixed inset-0 z-50 bg-[#fbfbfb] text-[#202320] w-full h-full overflow-y-auto select-none flex flex-col scrollbar-none"
       >
-        {/* Top Sticky Header Bar */}
-        <header className="sticky top-0 z-50 bg-[#fbfbfb]/95 backdrop-blur-md shrink-0">
+        {/* Top Sticky Header Bar (C-05 / C-06 exact visual layout) */}
+        <header className="sticky top-0 z-50 bg-gradient-to-b from-[#f8f9f5] via-[#fafbf8]/95 to-white/90 backdrop-blur-md shrink-0">
           <div className="max-w-lg mx-auto w-full px-4 py-3 flex items-center justify-between">
             {/* Left: Circular Back Button */}
             <button
               type="button"
               onClick={onClose}
-              className="w-10 h-10 rounded-full bg-white border border-[#e6e9e5] hover:bg-[#f4f5f4] text-[#202320] flex items-center justify-center transition-colors cursor-pointer shadow-2xs shrink-0"
+              className="w-11 h-11 rounded-full bg-white border border-[#eef0ec] hover:bg-[#f4f5f4] text-[#202320] flex items-center justify-center transition-colors cursor-pointer shadow-[0_2px_10px_rgba(0,0,0,0.05)] shrink-0"
               title="뒤로가기"
               aria-label="뒤로가기"
             >
-              <ChevronLeft className="w-5 h-5 stroke-[2]" />
+              <ChevronLeft className="w-5 h-5 stroke-[2.2]" />
             </button>
 
-            {/* Center: Segmented Toggle (백과 | 포착) + Optional Discovery Tooltip */}
+            {/* Center: Segmented Toggle (백과 | 포착) + C-05 Discovery Tooltip */}
             <div className="relative flex items-center">
-              <div className="flex items-center bg-[#f0f2ef] p-1 rounded-[14px]">
+              <div className="flex items-center bg-[#eceeed] p-1 rounded-[15px]">
                 <button
                   type="button"
                   onClick={() => setIsPhotoReviewMode(false)}
-                  className={`px-4 py-1.5 rounded-[10px] text-[13px] transition-all cursor-pointer ${
+                  className={`px-4 py-1.5 rounded-[11px] text-[13px] transition-all cursor-pointer whitespace-nowrap ${
                     !isPhotoReviewMode
-                      ? 'bg-white text-[#202320] font-bold shadow-2xs'
-                      : 'text-[#8c948a] font-medium hover:text-[#202320]'
+                      ? 'bg-white text-[#202320] font-bold shadow-[0_1px_3px_rgba(0,0,0,0.08)]'
+                      : 'text-[#7b8279] font-semibold hover:text-[#202320]'
                   }`}
                 >
                   백과
@@ -1695,20 +1976,20 @@ export const DetailView: React.FC<DetailViewProps> = ({
                     setIsPhotoReviewMode(true);
                     dismissCaptureHintTooltip();
                   }}
-                  className={`relative px-4 py-1.5 rounded-[10px] text-[13px] transition-all cursor-pointer ${
+                  className={`relative px-4 py-1.5 rounded-[11px] text-[13px] transition-all cursor-pointer whitespace-nowrap ${
                     isPhotoReviewMode
-                      ? 'bg-white text-[#202320] font-bold shadow-2xs'
-                      : 'text-[#8c948a] font-medium hover:text-[#202320]'
+                      ? 'bg-white text-[#202320] font-bold shadow-[0_1px_3px_rgba(0,0,0,0.08)]'
+                      : 'text-[#7b8279] font-semibold hover:text-[#202320]'
                   }`}
                 >
                   <span>포착</span>
                   {!isPhotoReviewMode && showCaptureHintTooltip && (
-                    <span className="absolute top-1 right-1.5 w-1.5 h-1.5 rounded-full bg-[#b5e635]" />
+                    <span className="absolute top-1 right-1.5 w-1.5 h-1.5 rounded-full bg-[#ff5a1f]" />
                   )}
                 </button>
               </div>
 
-              {/* Floating Dark Tooltip Bubble pointing up to 포착 */}
+              {/* C-05 Tooltip: 점수 이유를 확인해 보세요 */}
               <AnimatePresence>
                 {!isPhotoReviewMode && showCaptureHintTooltip && (
                   <motion.button
@@ -1720,10 +2001,10 @@ export const DetailView: React.FC<DetailViewProps> = ({
                       setIsPhotoReviewMode(true);
                       dismissCaptureHintTooltip();
                     }}
-                    className="absolute top-full right-[-14px] mt-2 z-50 bg-[#2c2f2c] text-white text-[12px] font-medium px-3.5 py-2 rounded-[10px] shadow-lg whitespace-nowrap cursor-pointer"
+                    className="absolute top-full left-1/2 -translate-x-1/4 mt-2 z-50 bg-[#323632]/95 text-white text-[13px] font-medium px-4 py-2 rounded-[12px] shadow-xl whitespace-nowrap cursor-pointer"
                   >
-                    <span className="absolute -top-1 right-7 w-2.5 h-2.5 bg-[#2c2f2c] rotate-45 rounded-[1px]" />
-                    <span className="relative z-10">AI가 매긴 포착 점수를 확인해 보세요</span>
+                    <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-2.5 h-2.5 bg-[#323632] rotate-45 rounded-[1px]" />
+                    <span className="relative z-10">점수 이유를 확인해 보세요</span>
                   </motion.button>
                 )}
               </AnimatePresence>
@@ -1734,7 +2015,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
               <button
                 type="button"
                 onClick={() => setIsMoreMenuOpen((prev) => !prev)}
-                className="w-10 h-10 rounded-full bg-white border border-[#e6e9e5] hover:bg-[#f4f5f4] text-[#202320] flex items-center justify-center transition-colors cursor-pointer shadow-2xs"
+                className="w-11 h-11 rounded-full bg-white border border-[#eef0ec] hover:bg-[#f4f5f4] text-[#202320] flex items-center justify-center transition-colors cursor-pointer shadow-[0_2px_10px_rgba(0,0,0,0.05)]"
                 title="더보기"
                 aria-label="더보기"
               >
@@ -1766,8 +2047,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
                           type="button"
                           onClick={() => {
                             setIsMoreMenuOpen(false);
-                            setEditInitialTab('location');
-                            setIsEditModalOpen(true);
+                            setIsDiscoveryLocationOpen(true);
                           }}
                           className="w-full px-4 py-2.5 text-left hover:bg-[#f4f5f4] flex items-center gap-2.5 cursor-pointer"
                         >
@@ -1786,7 +2066,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
                         className="w-full px-4 py-2.5 text-left hover:bg-[#f4f5f4] flex items-center gap-2.5 cursor-pointer"
                       >
                         <CheckCircle2 className="w-4 h-4 text-[#6d746b]" />
-                        <span>대표로 설정하기</span>
+                        <span>대표로 지정</span>
                       </button>
                     )}
                     <button
@@ -1874,18 +2154,28 @@ export const DetailView: React.FC<DetailViewProps> = ({
         </header>
 
         {/* Scrollable Content Body */}
-        <div ref={scrollContainerRef} className="flex-1 w-full max-w-lg mx-auto px-4 pb-12 relative">
-          {/* Toasts */}
+        <div ref={scrollContainerRef} className="flex-1 w-full max-w-lg mx-auto px-4 pb-24 relative">
+          {/* Action Toast */}
           <AnimatePresence>
-            {(showCoverSetToast || actionToast) && (
+            {actionToast && (
               <motion.div
                 initial={{ opacity: 0, y: -10, scale: 0.95 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -10, scale: 0.95 }}
-                className="fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-[#202320] text-white px-4 py-2 rounded-full shadow-lg text-[12px] font-semibold flex items-center gap-1.5 whitespace-nowrap"
+                onClick={() => {
+                  if (actionToast.onClick) {
+                    const cb = actionToast.onClick;
+                    setActionToast(null);
+                    cb();
+                  }
+                }}
+                className={`fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-[#202320] text-white px-4 py-2.5 rounded-full shadow-lg text-[12px] font-semibold flex items-center gap-1.5 whitespace-nowrap ${
+                  actionToast.onClick ? 'cursor-pointer hover:bg-black' : ''
+                }`}
               >
-                <Check className="w-3.5 h-3.5 text-[#b5e635]" />
-                <span>{actionToast || '선택한 사진이 대표 사진으로 지정되었어요'}</span>
+                <Check className="w-3.5 h-3.5 text-[#b5e635] shrink-0" />
+                <span>{actionToast.message}</span>
+                {actionToast.onClick && <ChevronRight className="w-3.5 h-3.5 text-[#b5e635] shrink-0" />}
               </motion.div>
             )}
           </AnimatePresence>
@@ -1900,54 +2190,81 @@ export const DetailView: React.FC<DetailViewProps> = ({
           />
 
           {/* ========================================================
-              1. Hero Image Card (Rounded 24px Square)
+              1. Hero Image Card (C-05, C-06, C-06e, C-06g, C-06s)
               ======================================================== */}
           <div
-            onClick={() => {
-              if (isLivePlaying) {
-                handleToggleLivePhoto({ stopPropagation: () => {} } as React.MouseEvent);
-              } else {
-                setIsZoomModalOpen(true);
-              }
-            }}
+            onClick={() => setShowPhotoActions((prev) => !prev)}
             onTouchStart={handleTouchStart}
             onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
-            className="relative w-full aspect-square rounded-[24px] bg-[#f0f2ef] overflow-hidden cursor-pointer select-none mt-1"
+            className="relative w-full aspect-[1/0.96] rounded-[24px] bg-[#f0f2ef] overflow-hidden cursor-pointer select-none mt-1"
           >
-            {/* Top-left Live Pill */}
-            <div className="absolute top-3 left-3 z-20">
+            {/* Subtle top/bottom contrast scrim when controls or dots are visible */}
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/25 via-transparent to-transparent z-10" />
+
+            {/* Top-left Live Pill (C-06 Play icon vs C-06e Empty ring when playing) */}
+            <div className="absolute top-3.5 left-3.5 z-20">
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (!userStats?.isProUser && onOpenSubscriptionModal) {
-                    onOpenSubscriptionModal();
-                    return;
-                  }
                   handleToggleLivePhoto(e);
                 }}
-                className={`px-3 py-1.5 rounded-full text-[12px] font-bold flex items-center gap-1.5 shadow-xs border transition-all cursor-pointer ${
-                  isLivePlaying
-                    ? 'bg-[#202320] text-white border-[#202320]'
-                    : 'bg-white/95 backdrop-blur-xs text-[#202320] border-[#e6e9e5] hover:bg-white'
-                }`}
-                title={userStats?.isProUser ? 'Live 포토 재생' : '이용권으로 Live 포토 잠금 해제'}
+                className="px-3 py-1.5 rounded-full bg-white/95 backdrop-blur-xs text-[#202320] text-[13px] font-bold flex items-center gap-1.5 shadow-sm transition-transform active:scale-95 cursor-pointer"
+                title={isLivePlaying ? 'Live 일시정지' : 'Live 포토 재생'}
               >
-                <span>{isLivePlaying ? `LIVE ${liveSecondsLeft}s` : 'Live'}</span>
+                <span>Live</span>
                 {isLivePlaying ? (
-                  <span className="w-2 h-2 rounded-full bg-[#b5e635]" />
-                ) : userStats?.isProUser ? (
-                  <span className="w-4 h-4 rounded-full bg-[#84cc16] text-white flex items-center justify-center">
-                    <Play className="w-2.5 h-2.5 fill-white ml-0.5" />
-                  </span>
+                  <span className="w-4 h-4 rounded-full border-[1.8px] border-[#b8bdb6] inline-block" />
                 ) : (
-                  <span className="w-4 h-4 rounded-full bg-[#202320] text-white flex items-center justify-center">
-                    <Lock className="w-2.5 h-2.5" />
+                  <span className="w-4.5 h-4.5 rounded-full bg-[#8cc63f] text-white flex items-center justify-center">
+                    <Play className="w-2.5 h-2.5 fill-white ml-0.5" />
                   </span>
                 )}
               </button>
             </div>
+
+            {/* Top-right Photo Overlay Controls (C-06g: Share, Download, Trash on tap) */}
+            <AnimatePresence>
+              {showPhotoActions && (
+                <motion.div
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.15 }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute top-3.5 right-3.5 z-20 flex items-center gap-2"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setIsShareBottomSheetOpen(true)}
+                    className="w-11 h-11 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-xs text-white flex items-center justify-center transition-colors cursor-pointer"
+                    aria-label="사진 공유"
+                    title="공유하기"
+                  >
+                    <Share className="w-4.5 h-4.5 stroke-[2]" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDirectDownloadCurrentPhoto}
+                    className="w-11 h-11 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-xs text-white flex items-center justify-center transition-colors cursor-pointer"
+                    aria-label="사진 저장"
+                    title="저장하기"
+                  >
+                    <Download className="w-4.5 h-4.5 stroke-[2]" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeletePhoto(selectedObservationIndex)}
+                    className="w-11 h-11 rounded-full bg-black/40 hover:bg-red-600/85 backdrop-blur-xs text-white flex items-center justify-center transition-colors cursor-pointer"
+                    aria-label="사진 삭제"
+                    title="삭제하기"
+                  >
+                    <Trash2 className="w-4.5 h-4.5 stroke-[2]" />
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* Main Photo Display */}
             {currentObsPhoto ? (
@@ -1979,37 +2296,58 @@ export const DetailView: React.FC<DetailViewProps> = ({
               </div>
             )}
 
-            {/* Bottom-left Representative Badge (대표 이미지면 '대표', 아니면 '대표로 설정하기' 버튼) */}
+            {/* Bottom-left Representative Badge (✓ 대표 or 대표로 지정 in C-06g) */}
             {isRepresentativeCover ? (
-              <div className="absolute bottom-3 left-3 z-20">
-                <div className="px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-xs text-white text-[11px] font-semibold flex items-center gap-1">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-white fill-white/20" />
+              <div className="absolute bottom-3.5 left-3.5 z-20 pointer-events-none">
+                <div className="px-2.5 py-1 rounded-full bg-black/50 backdrop-blur-xs text-white text-[12px] font-semibold flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-white fill-white/25" />
                   <span>대표</span>
                 </div>
               </div>
             ) : (
               onUpdateSpecimen &&
               displayObservations.length > 1 && (
-                <div className="absolute bottom-3 left-3 z-20">
+                <div className="absolute bottom-3.5 left-3.5 z-20">
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       handleSetAsRepresentativeCover();
                     }}
-                    className="px-2.5 py-1 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-xs text-white text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer active:scale-95"
+                    className="px-3 py-1.5 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-xs text-white text-[12px] font-semibold transition-colors cursor-pointer active:scale-95"
                   >
-                    <CheckCircle2 className="w-3.5 h-3.5 text-[#c4eb43]" />
-                    <span>대표로 설정하기</span>
+                    대표로 지정
                   </button>
                 </div>
               )
             )}
 
-            {/* Bottom-center Carousel Pagination Dots in Dark Pill (2장 이상일 때) */}
+            {/* Bottom-right Fullscreen Button (C-06g) */}
+            <AnimatePresence>
+              {showPhotoActions && (
+                <motion.button
+                  type="button"
+                  initial={{ opacity: 0, scale: 0.9 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.9 }}
+                  transition={{ duration: 0.14 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsZoomModalOpen(true);
+                  }}
+                  className="absolute bottom-3.5 right-3.5 z-20 w-11 h-11 rounded-full bg-black/50 hover:bg-black/75 backdrop-blur-xs text-white flex items-center justify-center transition-colors cursor-pointer"
+                  aria-label="사진 크게 보기"
+                  title="크게 보기"
+                >
+                  <Maximize2 className="w-4.5 h-4.5 stroke-[2.2]" />
+                </motion.button>
+              )}
+            </AnimatePresence>
+
+            {/* Bottom-center Carousel Pagination Dots (Pill + dots cleanly without opaque box) */}
             {displayObservations.length >= 2 && (
               <div
-                className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 bg-black/45 backdrop-blur-xs px-2.5 py-1.5 rounded-full"
+                className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5"
                 onClick={(e) => e.stopPropagation()}
               >
                 {displayObservations.map((obs, idx) => {
@@ -2021,7 +2359,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
                       onClick={() => setSelectedObservationIndex(idx)}
                       aria-label={`사진 ${idx + 1} 보기`}
                       className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                        isActive ? 'w-4 bg-white' : 'w-1.5 bg-white/50 hover:bg-white/80'
+                        isActive ? 'w-6 bg-white shadow-xs' : 'w-1.5 bg-white/55 hover:bg-white/85'
                       }`}
                     />
                   );
@@ -2031,247 +2369,180 @@ export const DetailView: React.FC<DetailViewProps> = ({
           </div>
 
           {/* ========================================================
-              2. Shared Identity Header (Badges, Name, S-Score, Subtitle)
+              2. Shared Identity Header (C-05 & C-06 exact badge/title/score strip)
               ======================================================== */}
           <div className="pt-4">
-            {/* Clean Unboxed Identity Kicker */}
-            <div className="flex items-center gap-1.5 text-[12px] font-semibold tracking-tight">
-              <span className="text-[#8c948a] tabular-nums">No.{formattedNumber}</span>
-              <span aria-hidden="true" className="text-[#d2d7d1]">·</span>
-              <span className="text-[#5fa800] font-bold">{friendlyCatLabel}</span>
+            {/* Badges Row: NO.049 · 식물 · NEW */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="px-2.5 py-0.5 rounded-[7px] border border-[#dfe2dd] bg-white text-[#4c544b] text-[12px] font-bold tabular-nums">
+                NO.{formattedNumber}
+              </span>
+              <span className="px-2.5 py-0.5 rounded-[7px] border border-[#8cc63f] bg-[#f7fbea] text-[#4c7c0f] text-[12px] font-bold">
+                {friendlyCatLabel}
+              </span>
               {wasUnseenOnOpen && (
-                <>
-                  <span aria-hidden="true" className="text-[#d2d7d1]">·</span>
-                  <span className="text-[#202320] font-extrabold tracking-wide">NEW</span>
-                </>
+                <span className="px-2.5 py-0.5 rounded-[7px] bg-[#111311] text-white text-[12px] font-bold tracking-wide">
+                  NEW
+                </span>
               )}
             </div>
 
-            {/* Korean/Scientific Name & Hexagon Grade + Score */}
-            <div className="flex items-center justify-between gap-3 mt-2">
-              <h2 className={`text-[26px] sm:text-[28px] font-bold text-[#202320] tracking-[-0.02em] leading-[1.2] break-keep min-w-0 ${isScientificFirst ? 'italic' : ''}`}>
-                {isScientificFirst ? specimen.scientificName : localizedCommonName}
-              </h2>
+            {/* Korean Name & Clickable Score Trigger */}
+            <div className="flex items-center justify-between gap-3 mt-2.5">
+              <div className="min-w-0">
+                <h2 className={`text-[26px] sm:text-[28px] font-extrabold text-[#202320] tracking-[-0.02em] leading-[1.18] break-keep ${isScientificFirst ? 'italic font-serif' : ''}`}>
+                  {isScientificFirst ? specimen.scientificName : localizedCommonName}
+                </h2>
+                <p className="text-[14px] italic font-serif text-[#626961] mt-1 leading-snug break-words">
+                  {isScientificFirst ? localizedCommonName : specimen.scientificName}
+                </p>
+              </div>
 
-              {/* Right: Hexagon Grade Badge + Total Score */}
-              <div className="flex items-center gap-2 shrink-0">
-                <div className="relative w-8 h-8 flex items-center justify-center">
-                  <svg viewBox="0 0 36 36" className="w-8 h-8">
-                    <defs>
-                      <linearGradient id={`gradeHex-${specimen.id}`} x1="0%" y1="0%" x2="100%" y2="100%">
-                        <stop offset="0%" stopColor={heroBadgeGradient.from} />
-                        <stop offset="100%" stopColor={heroBadgeGradient.to} />
-                      </linearGradient>
-                    </defs>
-                    <path
-                      d="M18 2.5 L31 10 L31 26 L18 33.5 L5 26 L5 10 Z"
-                      fill={`url(#gradeHex-${specimen.id})`}
-                      stroke="#ffffff"
-                      strokeWidth="1.5"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                  <span className="absolute inset-0 flex items-center justify-center text-[13px] font-extrabold text-white drop-shadow-2xs">
-                    {photoArtScore.grade}
+              {/* Right: Clickable Hexagon Badge + "AI 점수" / Number -> Opens C-06b Rubric Sheet */}
+              <button
+                type="button"
+                onClick={() => setIsScoreRubricOpen(true)}
+                className="flex items-center gap-2 shrink-0 min-h-[44px] py-1 px-1.5 -mr-1.5 rounded-2xl hover:bg-[#f4f5f4] transition-colors cursor-pointer text-left"
+                title="AI 점수 산정 기준 보기"
+                aria-label="AI 점수 산정 기준 보기"
+              >
+                <HexGradeBadge grade={photoArtScore.grade} size="lg" uid={`hero-${specimen.id}`} />
+                <div className="flex flex-col leading-none">
+                  <span className="text-[11px] font-medium text-[#8c948a] whitespace-nowrap">
+                    AI 점수
                   </span>
-                </div>
-                <div className="flex items-baseline leading-none">
-                  <span className="text-[24px] font-bold text-[#202320] tabular-nums tracking-tight">
+                  <span className="text-[24px] font-extrabold text-[#202320] tabular-nums tracking-tight mt-0.5">
                     {photoArtScore.total}
                   </span>
-                  <span className="text-[13px] font-medium text-[#8c948a] ml-0.5">점</span>
                 </div>
-              </div>
+              </button>
             </div>
-
-            {/* Scientific · Family · English Subtitle */}
-            {identitySubtitle && (
-              <p className="text-[13px] text-[#8c948a] mt-1.5 leading-snug break-words">
-                {identitySubtitle}
-              </p>
-            )}
           </div>
 
-
-            {isPhotoReviewMode ? (
-              (() => {
-                const scoreScale = photoArtScore.isSubjectMatched ? 1 : 0.4;
-                const firstMeetDate =
-                  displayObservations[displayObservations.length - 1]?.date ||
-                  activeObs?.date ||
-                  '2026.08.12';
-                const shortLocation =
-                  activeObs?.location ||
-                  specimen.locationCoord?.name ||
-                  '야외 서식지';
-                const confidenceVal =
-                  specimen.confidence ?? photoArtScore.targetMatchRate ?? 99;
-                const oneLineReview =
-                  livePhotoArtScore?.oneLineReview ||
+          {isPhotoReviewMode ? (
+            (() => {
+              const firstMeetDate =
+                displayObservations[displayObservations.length - 1]?.date ||
+                activeObs?.date ||
+                '기록됨';
+              const rawLoc = activeObs?.location || specimen.locationCoord?.name || '';
+              const shortLocation =
+                rawLoc && rawLoc !== '야외 생태 서식지' && rawLoc !== '자연 서식지' ? rawLoc : '위치 정하기';
+              const confidenceVal =
+                specimen.confidence ?? photoArtScore.targetMatchRate ?? 99;
+              const isPendingVisionOnly = isLoadingPhotoArt && !livePhotoArtScore && !activeObs?.photoScoreDetails;
+              const oneLineReview = isPendingVisionOnly
+                ? '사진 속 생물의 배율과 시선, 초점 상태를 분석하고 있어요...'
+                : livePhotoArtScore?.oneLineReview ||
                   (!photoArtScore.isSubjectMatched
                     ? `사진 속 피사체가 ${specimen.koreanName}의 고유 형질과 달라 재확인이 필요해요.`
                     : photoArtScore.oneLineReview);
 
-                const ringItems: Array<{ label: string; value: number | null }> = [
-                  {
-                    label: '배율',
-                    value:
-                      photoArtScore.scalePct != null
-                        ? Math.min(100, Math.round(photoArtScore.scalePct * scoreScale))
-                        : null,
-                  },
-                  {
-                    label: '시선',
-                    value:
-                      photoArtScore.gazePct != null
-                        ? Math.min(100, Math.round(photoArtScore.gazePct * scoreScale))
-                        : null,
-                  },
-                  {
-                    label: '배경',
-                    value:
-                      photoArtScore.backgroundPct != null
-                        ? Math.min(100, Math.round(photoArtScore.backgroundPct * scoreScale))
-                        : null,
-                  },
-                  {
-                    label: '선명도',
-                    value:
-                      photoArtScore.sharpnessPct != null
-                        ? Math.min(100, Math.round(photoArtScore.sharpnessPct * scoreScale))
-                        : null,
-                  },
-                ];
+              const ringItems: Array<{ label: string; value: number | null }> = [
+                {
+                  label: '배율',
+                  value: isPendingVisionOnly ? null : (photoArtScore.scalePct ?? null),
+                },
+                {
+                  label: '시선',
+                  value: isPendingVisionOnly ? null : (photoArtScore.gazePct ?? null),
+                },
+                {
+                  label: '배경',
+                  value: isPendingVisionOnly ? null : (photoArtScore.backgroundPct ?? null),
+                },
+                {
+                  label: '선명도',
+                  value: isPendingVisionOnly ? null : (photoArtScore.sharpnessPct ?? null),
+                },
+              ];
 
-                const radius = 25;
-                const circumference = 2 * Math.PI * radius;
-                const obsPointText =
-                  ecoDetail?.keyIdentification || summaryDescription;
-                const shootingTipText =
-                  ecoDetail?.bestObservationTip || photoArtScore.fieldNoteTip;
-                const userCustomMemo =
-                  activeObs?.memo &&
-                  activeObs.memo !== '대표 관찰 사진 포착' &&
-                  activeObs.memo !== '추가 등록된 표본 사진'
-                    ? activeObs.memo
-                    : '';
-                const { under14 } = getUnder14DesignFlags(userAccount);
+              const radius = 25;
+              const circumference = 2 * Math.PI * radius;
+              const obsPointText =
+                ecoDetail?.keyIdentification || summaryDescription;
+              const shootingTipText =
+                ecoDetail?.bestObservationTip || photoArtScore.fieldNoteTip;
+              const userCustomMemo =
+                activeObs?.memo &&
+                activeObs.memo !== '대표 관찰 사진 포착' &&
+                activeObs.memo !== '추가 등록된 표본 사진'
+                  ? activeObs.memo
+                  : '';
 
-                return (
-                  <div className="space-y-3 pt-4 select-none">
-                    {/* 1. 3 Summary Tiles */}
-                    <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
-                      <div className="bg-[#f4f5f4] rounded-[16px] px-3 py-3 min-w-0">
-                        <span className="text-[11px] font-medium text-[#8c948a] block whitespace-nowrap">
-                          포착
-                        </span>
-                        <span className="text-[13px] sm:text-[14px] font-bold text-[#202320] mt-1 block tabular-nums whitespace-nowrap">
-                          {displayObservations.length}회
-                        </span>
-                      </div>
-                      <div className="bg-[#f4f5f4] rounded-[16px] px-3 py-3 min-w-0">
-                        <span className="text-[11px] font-medium text-[#8c948a] block whitespace-nowrap">
-                          첫 만남
-                        </span>
-                        <span className="text-[13px] sm:text-[14px] font-bold text-[#202320] mt-1 block tabular-nums whitespace-nowrap">
-                          {firstMeetDate}
-                        </span>
-                      </div>
-                      {onUpdateSpecimen ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditInitialTab('location');
-                            setIsEditModalOpen(true);
-                          }}
-                          className="bg-[#f4f5f4] hover:bg-[#eaece9] rounded-[16px] px-3 py-3 min-w-0 text-left transition-colors cursor-pointer group"
-                          title="발견 위치 수정"
-                        >
-                          <span className="text-[11px] font-medium text-[#8c948a] flex items-center justify-between gap-1 whitespace-nowrap">
-                            <span>장소</span>
-                            <MapPin className="w-3 h-3 text-[#6d8911] opacity-80 group-hover:opacity-100 shrink-0" />
-                          </span>
-                          <span className="text-[13px] sm:text-[14px] font-bold text-[#202320] mt-1 block truncate">
-                            {shortLocation}
-                          </span>
-                        </button>
-                      ) : (
-                        <div className="bg-[#f4f5f4] rounded-[16px] px-3 py-3 min-w-0">
-                          <span className="text-[11px] font-medium text-[#8c948a] block whitespace-nowrap">
-                            장소
-                          </span>
-                          <span className="text-[13px] sm:text-[14px] font-bold text-[#202320] mt-1 block truncate">
-                            {shortLocation}
-                          </span>
-                        </div>
-                      )}
+              return (
+                <div className="space-y-3 pt-4 select-none">
+                  {/* 1. 3 Summary Tiles (포착 · 첫 만남 · 장소) */}
+                  <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
+                    <div className="bg-[#f5f6f5] rounded-[16px] px-3.5 py-3 min-w-0">
+                      <span className="text-[12px] font-medium text-[#8c948a] block whitespace-nowrap">
+                        포착
+                      </span>
+                      <span className="text-[15px] sm:text-[16px] font-bold text-[#202320] mt-1 block tabular-nums whitespace-nowrap">
+                        {displayObservations.length}회
+                      </span>
                     </div>
-
-                    {isSpecimenProtected(specimen) && (
-                      <div className="rounded-[14px] bg-[#f4fbdd] border border-[#c4eb43] px-3.5 py-2.5 flex items-center gap-2 text-[12px] text-[#3f5306]">
-                        <ShieldCheck className="w-4 h-4 text-[#6d8911] shrink-0" />
-                        <span className="leading-snug font-medium">
-                          보호종 기록입니다 · 지도·커뮤니티·카드 공유 시 정확한 위치가 광역 권역(약 2km)으로 자동 숨김 처리돼요.
-                        </span>
-                      </div>
-                    )}
-
-                    {/* 2. AI 한줄평 Card (Lime-to-Mint Gradient Border + AI가 생성한 내용 라벨) */}
-                    <div className="p-[1.5px] rounded-[20px] bg-gradient-to-r from-[#a3e635] via-[#c4eb43] to-[#5eead4]">
-                      <div className="bg-white rounded-[18.5px] p-4">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 text-[12px] font-bold text-[#4a5248]">
-                            <svg
-                              viewBox="0 0 16 16"
-                              className="w-3.5 h-3.5 shrink-0"
-                              fill="none"
-                            >
-                              <path
-                                d="M8 1L9.7 5.8L14.5 7.5L9.7 9.2L8 14L6.3 9.2L1.5 7.5L6.3 5.8L8 1Z"
-                                fill="#2dd4bf"
-                              />
-                            </svg>
-                            <span>AI 한줄평</span>
-                          </div>
-                          <span className="text-[10px] font-medium text-[#8c948a]">
-                            AI가 생성한 내용
-                          </span>
-                        </div>
-                        <p className="text-[14px] text-[#202320] leading-[1.55] font-medium mt-1.5 break-keep">
-                          {oneLineReview}
-                        </p>
-                      </div>
+                    <div className="bg-[#f5f6f5] rounded-[16px] px-3.5 py-3 min-w-0">
+                      <span className="text-[12px] font-medium text-[#8c948a] block whitespace-nowrap">
+                        첫 만남
+                      </span>
+                      <span className="text-[15px] sm:text-[16px] font-bold text-[#202320] mt-1 block tabular-nums whitespace-nowrap">
+                        {firstMeetDate}
+                      </span>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsDiscoveryLocationOpen(true)}
+                      className="bg-[#f5f6f5] hover:bg-[#eceeed] rounded-[16px] px-3.5 py-3 min-w-0 text-left transition-colors cursor-pointer"
+                      title="발견 위치 보기 및 변경"
+                    >
+                      <span className="text-[12px] font-medium text-[#8c948a] block whitespace-nowrap">
+                        장소
+                      </span>
+                      <span className="text-[15px] sm:text-[16px] font-bold text-[#202320] mt-1 block truncate">
+                        {shortLocation}
+                      </span>
+                    </button>
+                  </div>
 
-                    {/* 3. 포착 점수 Card (4 Circular Ring Gauges, null -> "—" & 0%) */}
+                  {isSpecimenProtected(specimen) && (
+                    <div className="rounded-[14px] bg-[#f4fbdd] border border-[#c4eb43] px-3.5 py-2.5 flex items-center gap-2 text-[12px] text-[#3f5306]">
+                      <ShieldCheck className="w-4 h-4 text-[#6d8911] shrink-0" />
+                      <span className="leading-snug font-medium">
+                        보호종 기록입니다 · 지도·커뮤니티·카드 공유 시 정확한 위치가 광역 권역(약 2km)으로 자동 숨김 처리돼요.
+                      </span>
+                    </div>
+                  )}
+
+                  {/* 2. AI 한줄평 Card (C-06 & C-06s Lime-bordered clean card) */}
+                  <div className="p-[1.5px] rounded-[20px] bg-gradient-to-r from-[#a3e635] via-[#c4eb43] to-[#5eead4]">
+                    <div className="bg-white rounded-[18.5px] p-4">
+                      <div className="flex items-center gap-1.5 text-[13px] font-bold text-[#4a5248]">
+                        <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0" fill="none">
+                          <path
+                            d="M8 1L9.7 5.8L14.5 7.5L9.7 9.2L8 14L6.3 9.2L1.5 7.5L6.3 5.8L8 1Z"
+                            fill="#14b8a6"
+                          />
+                        </svg>
+                        <span>AI 한줄평</span>
+                      </div>
+                      <p className="text-[14px] text-[#202320] leading-[1.6] font-medium mt-2 break-keep">
+                        {oneLineReview}
+                      </p>
+                    </div>
+                  </div>
+
+                    {/* 3. AI 점수 Card (4 Circular Ring Gauges, header opens C-06b Rubric Sheet) */}
                     <div className="bg-white rounded-[20px] border border-[#e6e9e5] p-4">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <h3 className="text-[15px] font-bold text-[#202320] whitespace-nowrap">
-                            포착 점수
+                            AI 점수
                           </h3>
                           <button
                             type="button"
-                            onClick={() =>
-                              openInfoModal({
-                                title: '포착 점수 및 4대 촬영 지표 기준',
-                                subtitle: '4-Axis Ecological Photo Rubric (각 25점 · 총 100점)',
-                                categoryBadge: 'AI가 생성한 내용',
-                                rationale:
-                                  'AI 비전이 배율·시선·배경·선명도 4가지 핵심 기준을 각 25점 만점(원형 게이지는 100점 환산)으로 심사해 총점 100점과 등급(S 90~100 · A 80~89 · B 68~79 · C 52~67 · D 38~51 · F 0~37)을 산출합니다.',
-                                criteria: [
-                                  '배율(25점): 화면 35~75%를 채우고 핵심 부위가 잘리지 않은 안정적 구도',
-                                  '시선(25점): 눈·꽃술 등 핵심 부위의 정면/눈높이 각도, 시선 여백 및 자연 포즈',
-                                  '배경(25점): 자연 서식지 맥락과 아웃포커싱·대비를 통한 또렷한 피사체 분리',
-                                  '선명도(25점): 동정 형질(눈·깃털·잎맥)의 핀초점, 흔들림 억제 및 자연광 노출',
-                                ],
-                                recordingMethod:
-                                  'S(90+) · A(80~89) · B(68~79) · C(52~67) · D(38~51, 피사체 일치 저품질 46~51점 포함) · F(0~37). 목표 생물 불일치 시 총점은 45점 이하(D·F)로 제한됩니다.',
-                                biologicalContext:
-                                  '배율과 배경 분리가 좋을수록 종 동정 정확도와 도감 스티커(누끼) 완성도가 함께 높아집니다.',
-                              })
-                            }
-                            className="w-9 h-9 -my-2 -ml-1 rounded-full text-[#8c948a] hover:text-[#202320] hover:bg-[#f4f5f4] flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                            onClick={() => setIsScoreRubricOpen(true)}
+                            className="w-11 h-11 -my-2 -ml-1 rounded-full text-[#8c948a] hover:text-[#202320] hover:bg-[#f4f5f4] flex items-center justify-center cursor-pointer transition-colors shrink-0"
                             title="점수 산출 기준 보기"
                             aria-label="점수 산출 기준 보기"
                           >
@@ -2308,17 +2579,19 @@ export const DetailView: React.FC<DetailViewProps> = ({
                                     stroke="#f0f2ef"
                                     strokeWidth="5"
                                   />
-                                  <circle
-                                    cx="32"
-                                    cy="32"
-                                    r={radius}
-                                    fill="none"
-                                    stroke="#b5e635"
-                                    strokeWidth="5"
-                                    strokeLinecap="round"
-                                    strokeDasharray={circumference}
-                                    strokeDashoffset={offset}
-                                  />
+                                  {hasScore && (
+                                    <circle
+                                      cx="32"
+                                      cy="32"
+                                      r={radius}
+                                      fill="none"
+                                      stroke="#b5e635"
+                                      strokeWidth="5"
+                                      strokeLinecap="round"
+                                      strokeDasharray={circumference}
+                                      strokeDashoffset={offset}
+                                    />
+                                  )}
                                 </svg>
                                 <span className="absolute inset-0 flex items-center justify-center text-[15px] font-bold text-[#202320] tabular-nums">
                                   {hasScore ? numericVal : '—'}
@@ -2332,9 +2605,21 @@ export const DetailView: React.FC<DetailViewProps> = ({
                         })}
                       </div>
 
-                      <p className="text-[13px] text-[#6d746b] leading-[1.55] break-keep">
-                        {photoArtScore.feedbackTip}
-                      </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[13px] text-[#6d746b] leading-[1.55] break-keep flex-1">
+                          {isPendingVisionOnly ? '네 가지 사진 구도 지표를 계산하고 있어요.' : photoArtScore.feedbackTip}
+                        </p>
+                        {!isLoadingPhotoArt && !isPhotoArtAi && (
+                          <button
+                            type="button"
+                            onClick={() => setPhotoArtRetryTick((n) => n + 1)}
+                            className="shrink-0 h-8 px-2.5 rounded-xl bg-[#f4f5f4] hover:bg-[#e6e9e5] text-[11px] font-semibold text-[#202320] flex items-center gap-1 cursor-pointer"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            <span>다시 분석</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {/* 4. 관찰 노트 Card */}
@@ -2391,50 +2676,10 @@ export const DetailView: React.FC<DetailViewProps> = ({
                       )}
                     </div>
 
-                    {/* 5. 척척박사 CTA Card (만 14세 미만 숨김) */}
-                    {!under14 && (
-                      <button
-                        type="button"
-                        onClick={() => setIsAiChatOpen(true)}
-                        className="w-full bg-white hover:bg-[#f9faf9] rounded-[20px] border border-[#e6e9e5] p-4 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-11 h-11 rounded-full bg-[#f4f5f4] flex items-center justify-center shrink-0 overflow-hidden">
-                            <svg viewBox="0 0 40 40" className="w-10 h-10">
-                              <circle cx="20" cy="20" r="20" fill="#eef2f6" />
-                              <path
-                                d="M11 38 C11 29, 29 29, 29 38"
-                                fill="#4f46e5"
-                              />
-                              <circle cx="20" cy="17" r="6.5" fill="#fbd3b6" />
-                              <path
-                                d="M13.5 16 C13.5 11, 26.5 11, 26.5 16 C25 13.5, 15 13.5, 13.5 16 Z"
-                                fill="#202320"
-                              />
-                              <path
-                                d="M8 22 L12 15"
-                                stroke="#fbd3b6"
-                                strokeWidth="3.5"
-                                strokeLinecap="round"
-                              />
-                              <circle cx="8" cy="14" r="2.2" fill="#fbd3b6" />
-                            </svg>
-                          </div>
-                          <div className="min-w-0">
-                            <span className="text-[14px] font-bold text-[#202320] block">
-                              더 궁금한 점이 있나요?
-                            </span>
-                            <span className="text-[12px] text-[#8c948a] mt-0.5 block truncate">
-                              척척박사가 이 기록을 보고 답해 줘요
-                            </span>
-                          </div>
-                        </div>
-                        <ChevronRight className="w-4 h-4 text-[#8c948a] shrink-0" />
-                      </button>
-                    )}
-
                     <p className="text-center text-[11px] text-[#8c948a] pt-1">
-                      한줄평과 포착 점수는 AI가 생성한 내용이에요
+                      {isPhotoArtAi
+                        ? '한줄평과 AI 점수는 Gemini Vision이 분석한 참고 정보예요'
+                        : '사진 구도 참고 평가가 표시되고 있어요 · AI 분석은 참고용이에요'}
                     </p>
                   </div>
                 );
@@ -2586,14 +2831,8 @@ export const DetailView: React.FC<DetailViewProps> = ({
                       foodBadge = `먹이: ${foodItems.slice(0, 2).join(', ')}`;
                     } else if (ecoDetail?.diet) {
                       foodBadge = `먹이: ${ecoDetail.diet.replace(/성$/, '')}`;
-                    } else if (isBird) {
-                      foodBadge = '먹이: 곤충, 씨앗, 나무 열매';
-                    } else if (isInsect) {
-                      foodBadge = '먹이: 꽃꿀, 수액, 식물 잎';
-                    } else if (isFish) {
-                      foodBadge = '먹이: 수생 곤충, 조류(이끼)';
                     } else {
-                      foodBadge = `먹이: ${slot2Val}`;
+                      foodBadge = isLoadingEcologyDetail ? '먹이: 분석 중' : `먹이: ${slot2Val}`;
                     }
                   }
 
@@ -2604,57 +2843,23 @@ export const DetailView: React.FC<DetailViewProps> = ({
                     seasonBadge = `시기: ${s}`;
                   } else if (specimen.seasonalTip) {
                     seasonBadge = `시기: ${specimen.seasonalTip.slice(0, 12)}`;
+                  } else if (observationSeasonStats.hasRealHistogram && observationSeasonStats.peakMonthNum > 0) {
+                    seasonBadge = `시기: ${observationSeasonStats.peakMonthNum}월 관찰 다수`;
                   } else {
-                    seasonBadge = isPlant ? '시기: 봄~가을 개화' : '시기: 사계절 활동';
+                    seasonBadge = isLoadingEcologyDetail ? '시기: 확인 중' : '시기: 관찰 통계 확인 필요';
                   }
 
-                  // 천적 요약
+                  // 천적 요약 (실제 생태 문구에 언급된 경우에만 구체화, 그 외에는 일반화 유지)
                   let predatorBadge = '';
                   const predatorMatch = fullEcoText.match(/천적(?:은|이|으로)?\s*([가-힣\s,·]+?)(?:에게|이|가|등|을|를|의|에|\.|$)/);
                   if (predatorMatch && predatorMatch[1].trim().length > 1 && predatorMatch[1].trim().length < 20) {
                     predatorBadge = `천적: ${predatorMatch[1].trim()}`;
+                  } else if (isPlant) {
+                    predatorBadge = '영향 요인: 초식 곤충·동물, 병해충';
+                  } else if (isFungi) {
+                    predatorBadge = '영향 요인: 균식성 생물, 건조 기후';
                   } else {
-                    if (isBird) {
-                      if (/수리|매|올빼미|부엉이|독수리/i.test(specimen.koreanName)) {
-                        predatorBadge = '천적: 최상위 포식자 (천적 없음)';
-                      } else if (/오리|기러기|원앙|고니/i.test(specimen.koreanName)) {
-                        predatorBadge = '천적: 맹금류, 삵, 유라시아수달';
-                      } else {
-                        predatorBadge = '천적: 길고양이, 까치, 맹금류';
-                      }
-                    } else if (isPlant) {
-                      predatorBadge = '천적: 초식 곤충, 초식 동물, 병해충';
-                    } else if (isFungi) {
-                      predatorBadge = '천적: 달팽이, 민달팽이, 균식 딱정벌레';
-                    } else if (isInsect) {
-                      predatorBadge = '천적: 조류, 거미, 사마귀';
-                    } else if (isArachnid) {
-                      predatorBadge = '천적: 조류, 대모벌, 도마뱀';
-                    } else if (isAmphibian) {
-                      predatorBadge = '천적: 왜가리, 백로, 물뱀, 가물치';
-                    } else if (isReptile) {
-                      predatorBadge = '천적: 맹금류, 족제비, 멧돼지';
-                    } else if (isFish) {
-                      if (/상어|가물치|메기|배스/i.test(specimen.koreanName)) {
-                        predatorBadge = '천적: 대형 수생 포식자, 인간(포획)';
-                      } else {
-                        predatorBadge = '천적: 왜가리, 물총새, 대형 어류';
-                      }
-                    } else if (isMammal) {
-                      if (/호랑이|사자|늑대|표범|곰/i.test(specimen.koreanName)) {
-                        predatorBadge = '천적: 최상위 포식자 (천적 없음)';
-                      } else if (/다람쥐|청설모|쥐|토끼/i.test(specimen.koreanName)) {
-                        predatorBadge = '천적: 길고양이, 맹금류, 족제비, 뱀';
-                      } else {
-                        predatorBadge = '천적: 늑대, 표범, 들개';
-                      }
-                    } else if (isCrustacean) {
-                      predatorBadge = '천적: 왜가리, 수달, 대형 어류';
-                    } else if (isMollusk) {
-                      predatorBadge = '천적: 물새, 어류, 설치류';
-                    } else {
-                      predatorBadge = '천적: 상위 포식자';
-                    }
+                    predatorBadge = '천적: 상위 포식자 및 환경 요인';
                   }
 
                   // 서식지 요약
@@ -2665,7 +2870,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
                   } else if (specimen.habitatType) {
                     habitatBadge = `서식: ${specimen.habitatType}`;
                   } else {
-                    habitatBadge = '서식: 자연 서식처';
+                    habitatBadge = isLoadingEcologyDetail ? '서식: 확인 중' : '서식: 자연 서식처';
                   }
 
                   // 생태 지위 요약 (중복 '보전' 단어 제거, 지위/관리로 정돈)
@@ -2882,20 +3087,10 @@ export const DetailView: React.FC<DetailViewProps> = ({
                   const rawBreedingBadges = extractKeyBadges(ecoDetail?.lynxBirdLifeNote || '', 'breeding');
                   const breedingBadges = rawBreedingBadges.length > 0
                     ? rawBreedingBadges
-                    : isBird
-                    ? ['난생', '산란기', '둥지육추', '포란활동']
-                    : isInsect
-                    ? ['완전변태', '산란생태', '유충생태', '월동생태']
-                    : isPlant
-                    ? ['종자번식', '개화결실', '수분활동', '여러해살이']
-                    : isMammal
-                    ? ['태생', '포유생태', '자연양육', '사계절활동']
-                    : ['자연번식', '생활사성장'];
-
-                  const fieldTipBadges = extractKeyBadges(ecoDetail?.keyIdentification || '', 'fieldTip');
+                    : [friendlyCatLabel, '생활사'];
 
                   const finalSlot3Val = hasSlot3 ? slot3Val : speciesSizeText;
-                  const finalSlot4Val = cleanSlot4Val || '야생 자생';
+                  const finalSlot4Val = cleanSlot4Val || '야생 생물';
 
                   // Real API 5-step taxonomic hierarchy (계 - 문 - 강 - 목 - 과)
                   const taxonomySteps = buildTaxonomySteps({
@@ -2914,13 +3109,18 @@ export const DetailView: React.FC<DetailViewProps> = ({
                     .replace(/\s+/g, ' ')
                     .trim();
 
+                  const hasVerifiedTaxonRegistry = Boolean(gbifData?.usageKey || inatData?.id);
                   const realTaxonomyNarrative =
                     (isMeaningfulContent(cleanInatWiki) ? cleanInatWiki : '') ||
                     (isMeaningfulContent(specimen.wikiSummary) ? specimen.wikiSummary! : '') ||
                     (isMeaningfulContent(liveWikiSummary) ? liveWikiSummary : '') ||
                     (isMeaningfulContent(ecoDetail?.keyIdentification)
-                      ? `${ecoDetail!.keyIdentification} (GBIF ${gbifData?.usageKey ? `Taxon #${gbifData.usageKey}` : 'Backbone'} · ${taxonomySteps.map((s) => s.value).join(' > ')})`
-                      : `GBIF Backbone${gbifData?.usageKey ? `(#${gbifData.usageKey})` : ''} 및 iNaturalist 분류 체계에 등재된 ${taxonomySteps[1].value} · ${taxonomySteps[3].value} · ${taxonomySteps[4].value} 계통의 생물종(${specimen.scientificName || specimen.koreanName})입니다.`);
+                      ? `${ecoDetail!.keyIdentification}${gbifData?.usageKey ? ` (GBIF Taxon #${gbifData.usageKey})` : ''}`
+                      : hasVerifiedTaxonRegistry
+                      ? `${gbifData?.usageKey ? `GBIF Backbone(#${gbifData.usageKey})` : 'iNaturalist'} 분류 체계에 등재된 ${taxonomySteps[1].value} · ${taxonomySteps[3].value} · ${taxonomySteps[4].value} 계통의 생물종(${specimen.scientificName || specimen.koreanName})입니다.`
+                      : isLoadingInat || isLoadingEcologyDetail
+                      ? 'GBIF · iNaturalist · 백과 분류 정보를 조회하고 있어요.'
+                      : `학명 ${specimen.scientificName || specimen.koreanName}의 상위 분류 체계(${taxonomySteps[1].value} · ${taxonomySteps[3].value} · ${taxonomySteps[4].value}) 기준 정보입니다.`);
 
                   const realGrowthNarrative =
                     (isMeaningfulContent(ecoDetail?.dietAndBehavior) ? ecoDetail!.dietAndBehavior! : '') ||
@@ -2963,8 +3163,8 @@ export const DetailView: React.FC<DetailViewProps> = ({
                     {
                       id: 'slot3' as const,
                       label: '규격',
-                      icon: Ruler,
-                      activeColorClass: 'text-[#38bdf8]',
+                      icon: Triangle,
+                      activeColorClass: 'text-[#8c948a]',
                       taxonomySteps: null,
                       items: [
                         { label: '크기', value: finalSlot3Val },
@@ -2983,7 +3183,11 @@ export const DetailView: React.FC<DetailViewProps> = ({
                       ],
                       detailNarrative:
                         (isMeaningfulContent(ecoDetail?.keyIdentification) ? ecoDetail!.keyIdentification! : '') ||
-                        `${specimen.koreanName}의 표준 체구 규격은 약 ${finalSlot3Val}이며, 서식 환경에 적응한 형태적 특징을 보입니다.`,
+                        (hasSlot3
+                          ? `${specimen.koreanName}의 알려진 규격은 약 ${finalSlot3Val}입니다.`
+                          : isLoadingEcologyDetail
+                          ? '생태 및 형태 규격 정보를 불러오고 있어요.'
+                          : `${specimen.koreanName}의 상세 계측 규격 데이터가 아직 등록되지 않았습니다.`),
                     },
                     {
                       id: 'slot4' as const,
@@ -2993,13 +3197,15 @@ export const DetailView: React.FC<DetailViewProps> = ({
                       taxonomySteps: null,
                       items: [
                         { label: '생태', value: finalSlot4Val },
-                        { label: '천적', value: predatorBadge.replace(/^천적:\s*/, '') },
+                        { label: isPlant || isFungi ? '영향' : '천적', value: predatorBadge.replace(/^(천적|영향 요인):\s*/, '') },
                         { label: '서식', value: habitatBadge.replace(/^서식:\s*/, '') },
                       ],
                       detailNarrative:
                         globalProfile.slot4DetailedNarrative ||
                         (isMeaningfulContent(ecoDetail?.habitat) ? ecoDetail!.habitat! : '') ||
-                        `${specimen.koreanName}은(는) ${habitatBadge.replace(/^서식:\s*/, '')} 환경에서 고유의 생태적 지위를 유지하며 서식합니다.`,
+                        (isLoadingEcologyDetail
+                          ? '서식지 및 생태 지위 정보를 불러오고 있어요.'
+                          : `${specimen.koreanName}의 상세 생태 지위 정보는 추가 관찰 데이터가 쌓이면 보강됩니다.`),
                     },
                   ];
 
@@ -3010,13 +3216,14 @@ export const DetailView: React.FC<DetailViewProps> = ({
                   const activeSlotObj = activeEcoSlot ? fourSlots[activeSlotIndex] : null;
                   const caretPercent = `${activeSlotIndex * 25 + 12.5}%`;
 
-                  // Seasonality 12-month bar chart data
+                  // Seasonality 12-month bar chart data (genuine iNaturalist data only)
                   const {
                     currentMonthNum,
                     monthCounts,
                     maxMonthCount,
                     peakMonthNum,
                     totalHistObs,
+                    hasRealHistogram,
                     currentActivityLevel,
                   } = observationSeasonStats;
                   const curMonthStatusText =
@@ -3029,39 +3236,45 @@ export const DetailView: React.FC<DetailViewProps> = ({
                     .replace(/이\s*제철이에요|이\s*제철입니다/g, '에 자주 목격돼요')
                     .replace(/제철/g, '자주 목격되는 시기')
                     .trim();
-                  const peakSummaryPhrase = rawLlmPeak || `${peakMonthNum}월에 자주 목격돼요`;
-                  const seasonHeadline = liveSeasonHeadline || `${peakSummaryPhrase} · ${curMonthStatusText}`;
+                  const peakSummaryPhrase = hasRealHistogram
+                    ? (rawLlmPeak || `${peakMonthNum}월에 자주 목격돼요`)
+                    : (ecoDetail?.seasonality || '');
+                  const seasonHeadline = !isHistogramSettled
+                    ? 'iNaturalist 실제 월별 관찰 데이터를 불러오고 있어요'
+                    : hasRealHistogram
+                    ? (liveSeasonHeadline || `${peakSummaryPhrase} · ${curMonthStatusText}`)
+                    : (ecoDetail?.seasonality || '월별 관찰 데이터가 아직 충분하지 않아요');
 
-                  // Fallback pills so all 6 accordion cards look consistent with C-05
+                  // Conservative badges grounded in verified metadata (avoid inventing false habitat/life-cycle tags)
                   const appearancePills =
                     appearanceBadges.length > 0
                       ? appearanceBadges
-                      : [friendlyCatLabel, cleanFamilyLabel || '고유 형태', finalSlot3Val];
+                      : [friendlyCatLabel, ...(cleanFamilyLabel ? [cleanFamilyLabel] : [])];
                   const habitatPills =
                     habitatBadges.length > 0
                       ? habitatBadges
-                      : isPlant
-                      ? ['길가', '공원 화단', '햇볕 잘 드는 곳']
-                      : ['자연 서식지', '도심 녹지'];
+                      : ecoDetail?.habitat
+                      ? [ecoDetail.habitat.split(/[,.·]/)[0].trim()]
+                      : [habitatRangeText];
                   const ecologyPills =
                     ecologyBadges.length > 0
                       ? ecologyBadges
-                      : isPlant
-                      ? [slot2Val, ecoDetail?.seasonality || '계절 개화', '곤충 수분']
-                      : [slot2Val, ecoDetail?.seasonality || '사계절 활동'];
+                      : [slot2Val, ...(ecoDetail?.seasonality ? [ecoDetail.seasonality.split('(')[0].trim()] : [])];
                   const epithetPart = (specimen.scientificName || '').split(' ')[1] || '';
                   const etymologyPills =
                     etymologyBadges.length > 0
                       ? etymologyBadges
                       : epithetPart
-                      ? [`${epithetPart} = 라틴어 종소명`, '학명 유래']
-                      : ['학명 · 국명 유래'];
+                      ? [`${epithetPart} (학명 종소명)`]
+                      : ['학명 정보'];
                   const conservationPills =
                     funFactBadges.length > 0
                       ? funFactBadges
                       : detailGlobalProfile.isEndemic
-                      ? ['한국 고유종', '자생 생물']
-                      : ['자생 생물', '보호종 아님'];
+                      ? ['한국 고유종']
+                      : detailGlobalProfile.iucnCategory
+                      ? [`IUCN ${detailGlobalProfile.iucnCategory}`]
+                      : ['공식 보전등급 미확인'];
                   const breedingPills = breedingBadges;
 
                   const accordionItems = [
@@ -3072,7 +3285,9 @@ export const DetailView: React.FC<DetailViewProps> = ({
                       pills: appearancePills,
                       body:
                         appearanceText ||
-                        `${specimen.koreanName}의 대표 외형과 식별 포인트를 확인할 수 있어요.`,
+                        (isLoadingEcologyDetail
+                          ? '외형 특징 정보를 불러오고 있어요.'
+                          : `${specimen.koreanName}의 상세 외형 설명이 아직 등록되지 않았습니다.`),
                     },
                     {
                       key: 'habitat' as const,
@@ -3081,7 +3296,9 @@ export const DetailView: React.FC<DetailViewProps> = ({
                       pills: habitatPills,
                       body:
                         habitatText ||
-                        `${specimen.koreanName}은(는) ${habitatRangeText}에서 주로 관찰됩니다.`,
+                        (isLoadingEcologyDetail
+                          ? '서식 환경 정보를 불러오고 있어요.'
+                          : `${specimen.koreanName}의 상세 서식 환경 정보가 아직 등록되지 않았습니다.`),
                     },
                     {
                       key: 'ecology' as const,
@@ -3097,7 +3314,9 @@ export const DetailView: React.FC<DetailViewProps> = ({
                       pills: etymologyPills,
                       body:
                         etymologyText ||
-                        `학명 ${specimen.scientificName || specimen.koreanName}은(는) 생물의 형태적·생태적 특징에서 유래했어요.`,
+                        (isLoadingEcologyDetail
+                          ? '이름 유래 정보를 불러오고 있어요.'
+                          : `학명 ${specimen.scientificName || specimen.koreanName}에 대한 상세 어원 자료가 아직 등록되지 않았습니다.`),
                     },
                     {
                       key: 'funFact' as const,
@@ -3106,7 +3325,9 @@ export const DetailView: React.FC<DetailViewProps> = ({
                       pills: conservationPills,
                       body:
                         specialText ||
-                        `${specimen.koreanName}은(는) ${populationText} 범주에 속하는 자연 생태계 구성원입니다.`,
+                        (isLoadingEcologyDetail
+                          ? '보전 상태 정보를 불러오고 있어요.'
+                          : `${specimen.koreanName}은(는) ${populationText} 상태입니다.`),
                     },
                     {
                       key: 'breeding' as const,
@@ -3115,13 +3336,15 @@ export const DetailView: React.FC<DetailViewProps> = ({
                       pills: breedingPills,
                       body:
                         ecoDetail?.lynxBirdLifeNote ||
-                        `${specimen.koreanName}은(는) 계절 변화에 맞추어 번식과 생장 주기를 이어가요.`,
+                        (isLoadingEcologyDetail
+                          ? '번식 및 생활사 정보를 불러오고 있어요.'
+                          : `${specimen.koreanName}의 상세 번식·생활사 자료가 아직 등록되지 않았습니다.`),
                     },
                   ];
 
                   return (
                     <div className="space-y-3 pt-4">
-                      {/* 1. 4 Icon Category Slot Buttons (Slots_1 / Slots_2 design) */}
+                      {/* 1. 4 Icon Category Slot Buttons (C-05 exact proportions) */}
                       <div className="grid grid-cols-4 gap-2">
                         {fourSlots.map((slot) => {
                           const isSelected = activeEcoSlot === slot.id;
@@ -3136,19 +3359,27 @@ export const DetailView: React.FC<DetailViewProps> = ({
                               className="flex flex-col items-center justify-center gap-1.5 py-1 transition-all cursor-pointer"
                             >
                               <div
-                                className={`w-13 h-13 rounded-[16px] flex items-center justify-center transition-all ${
+                                className={`w-14 h-14 rounded-[18px] flex items-center justify-center transition-all ${
                                   isSelected
-                                    ? `bg-white border border-[#d4d8d2] shadow-2xs ${slot.activeColorClass}`
-                                    : 'bg-[#f4f5f4] border border-transparent text-[#8c948a] opacity-75 hover:opacity-100'
+                                    ? `bg-white border-[1.5px] border-[#d6dad4] shadow-[0_2px_8px_rgba(0,0,0,0.05)] ${slot.activeColorClass}`
+                                    : 'bg-[#f4f5f4] border border-transparent text-[#8c948a] opacity-80 hover:opacity-100'
                                 }`}
                               >
-                                <IconComp className="w-5 h-5" />
+                                <IconComp
+                                  className={`w-5 h-5 ${
+                                    slot.id === 'slot2' && !isSelected
+                                      ? 'text-[#9bd452]'
+                                      : slot.id === 'slot3' || slot.id === 'slot4'
+                                      ? 'fill-current opacity-55'
+                                      : ''
+                                  }`}
+                                />
                               </div>
                               <span
                                 className={`text-[12px] tracking-tight truncate max-w-full px-1 ${
                                   isSelected
                                     ? 'font-bold text-[#202320]'
-                                    : 'font-medium text-[#8c948a]'
+                                    : 'font-medium text-[#6d746b]'
                                 }`}
                               >
                                 {slot.label}
@@ -3158,7 +3389,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
                         })}
                       </div>
 
-                      {/* 1b. Expanded Caret Detail Box under the 4 Tabs */}
+                      {/* 1b. Expanded Caret Detail Box (C-05 & C-05b wrapping taxonomy chips + narrative) */}
                       <AnimatePresence mode="wait">
                         {activeSlotObj && (
                           <motion.div
@@ -3167,53 +3398,46 @@ export const DetailView: React.FC<DetailViewProps> = ({
                             animate={{ opacity: 1, y: 0 }}
                             exit={{ opacity: 0, y: -4 }}
                             transition={{ duration: 0.16 }}
-                            className="relative bg-[#f2f3f1] rounded-[20px] p-4"
+                            className="relative bg-[#f2f3f1] rounded-[22px] p-4"
                           >
                             {/* Upward Caret pointing to active slot */}
                             <div
                               className="absolute -top-1.5 w-3 h-3 bg-[#f2f3f1] rotate-45 -translate-x-1/2"
                               style={{ left: caretPercent }}
                             />
-                            <div className="space-y-3 relative z-10">
-                              {/* Slot 1: 계-문-강-목-과 5-step Horizontal Stepper */}
+                            <div className="space-y-3.5 relative z-10">
+                              {/* Slot 1: Wrapping Breadcrumb Chips (계 식물계 > 문 관속식물문 > ... > 과 국화과) */}
                               {activeSlotObj.taxonomySteps ? (
-                                <div className="pt-0.5 pb-1">
-                                  <div className="grid grid-cols-5 gap-1 items-start relative">
-                                    {/* Connecting horizontal line behind circles */}
-                                    <div className="absolute left-[10%] right-[10%] top-[27px] h-[1.5px] bg-[#dfe2dd] z-0" />
-                                    {activeSlotObj.taxonomySteps.map((step, idx, arr) => {
-                                      const isLast = idx === arr.length - 1;
-                                      return (
-                                        <div
-                                          key={step.rankKey}
-                                          className="flex flex-col items-center relative z-10 px-0.5 min-w-0"
+                                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-2">
+                                  {activeSlotObj.taxonomySteps.map((step, idx, arr) => {
+                                    const isLast = idx === arr.length - 1;
+                                    return (
+                                      <React.Fragment key={step.rankKey}>
+                                        <span
+                                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[10px] text-[13px] leading-none whitespace-nowrap ${
+                                            isLast
+                                              ? 'bg-[#111311] text-white font-bold shadow-xs'
+                                              : 'bg-white text-[#202320] font-bold shadow-[0_1px_2px_rgba(0,0,0,0.03)]'
+                                          }`}
                                         >
-                                          <span className="text-[11px] font-medium text-[#8c948a] mb-2 whitespace-nowrap">
-                                            {step.rankLabel}
-                                          </span>
-                                          <div
-                                            className={`w-2.5 h-2.5 rounded-full mb-2 shrink-0 ${
-                                              isLast
-                                                ? 'bg-[#4c544b]'
-                                                : 'bg-white border-[1.5px] border-[#b8bdb6]'
-                                            }`}
-                                          />
                                           <span
-                                            className={`w-full text-[11px] text-center break-words leading-[1.25] ${
-                                              isLast
-                                                ? 'font-bold text-[#202320]'
-                                                : 'font-medium text-[#202320]'
+                                            className={`font-medium ${
+                                              isLast ? 'text-white/75' : 'text-[#8c948a]'
                                             }`}
                                           >
-                                            {step.value}
+                                            {step.rankLabel}
                                           </span>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
+                                          <span>{step.value}</span>
+                                        </span>
+                                        {!isLast && (
+                                          <ChevronRight className="w-3.5 h-3.5 text-[#8c948a] shrink-0" />
+                                        )}
+                                      </React.Fragment>
+                                    );
+                                  })}
                                 </div>
                               ) : (
-                                /* Slots 2, 3, 4: Clean flat key-value rows */
+                                /* Slots 2, 3, 4: Clean key-value rows */
                                 <div className="space-y-1.5">
                                   {activeSlotObj.items.map((row, rIdx) => (
                                     <div
@@ -3235,7 +3459,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
                                 </div>
                               )}
 
-                              <p className="text-[13px] text-[#3a4039] leading-[1.6] break-keep">
+                              <p className="text-[14px] text-[#2c302c] leading-[1.65] break-keep">
                                 {activeSlotObj.detailNarrative}
                               </p>
                             </div>
@@ -3253,117 +3477,152 @@ export const DetailView: React.FC<DetailViewProps> = ({
                         </div>
                       )}
 
-                      {/* 2. 관찰 시기 Card */}
-                      <div className="bg-white rounded-[20px] border border-[#e6e9e5] p-4">
-                        <h3 className="text-[15px] font-bold text-[#202320]">
-                          관찰 시기
-                        </h3>
-                        <p className="text-[13px] text-[#6d746b] mt-1.5 break-keep">
+                      {/* 2. 출현 시즌 Card (C-05b exact layout & genuine iNaturalist histogram only) */}
+                      <div className="bg-white rounded-[22px] border border-[#eceeed] p-4 shadow-[0_1px_4px_rgba(0,0,0,0.02)]">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="inline-flex items-center justify-center w-5 h-5 text-[15px] leading-none" aria-hidden="true">
+                              📅
+                            </span>
+                            <h3 className="text-[15px] font-bold text-[#202320]">
+                              출현 시즌
+                            </h3>
+                          </div>
+                          {hasRealHistogram && (
+                            <span className="text-[11px] font-medium text-[#8c948a]">
+                              iNaturalist {totalHistObs.toLocaleString()}건 기준
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[13px] text-[#6d746b] mt-2 break-keep">
                           {seasonHeadline}
                         </p>
 
-                        {/* 12-Month Bar Chart */}
-                        <div className="mt-4">
-                          <div className="grid grid-cols-12 gap-1.5 items-end h-[72px]">
-                            {monthCounts.map((count, idx) => {
-                              const ratio = count / maxMonthCount;
-                              const isPeak = ratio >= 0.65;
-                              const isModerate = !isPeak && ratio >= 0.18;
-                              const barHeightPx = Math.max(
-                                4,
-                                Math.round(ratio * 66)
-                              );
-                              const isSelected = chartTooltip?.idx === idx;
-                              return (
-                                <button
-                                  key={idx}
-                                  type="button"
-                                  aria-label={`${idx + 1}월 관찰 빈도`}
-                                  onClick={() =>
-                                    setChartTooltip((prev) =>
-                                      prev?.idx === idx ? null : { idx, count }
-                                    )
-                                  }
-                                  className="h-full flex items-end justify-center cursor-pointer focus:outline-none relative"
-                                >
-                                  {isSelected && (
-                                    <span className="absolute -top-6 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-[#202320] text-white text-[10px] font-semibold whitespace-nowrap z-20">
-                                      {idx + 1}월 {totalHistObs > 0 ? `${count.toLocaleString()}건` : ''}
-                                    </span>
-                                  )}
-                                  <div
-                                    className={`w-full rounded-t-[5px] transition-all ${
-                                      isSelected
-                                        ? 'bg-[#202320]'
-                                        : isPeak
-                                        ? 'bg-[#b5e635]'
-                                        : isModerate
-                                        ? 'bg-[#dff495]'
-                                        : 'bg-[#f0f2ef]'
-                                    }`}
-                                    style={{ height: `${barHeightPx}px` }}
-                                  />
-                                </button>
-                              );
-                            })}
-                          </div>
-
-                          {/* Month Numbers Row */}
-                          <div className="grid grid-cols-12 gap-1.5 text-center mt-1.5">
-                            {monthCounts.map((_, idx) => {
-                              const mNum = idx + 1;
-                              const isCurrentMonth = mNum === currentMonthNum;
-                              return (
+                        {!isHistogramSettled ? (
+                          <div className="mt-4">
+                            <div className="grid grid-cols-12 gap-1.5 items-end h-[72px] animate-pulse">
+                              {Array.from({ length: 12 }).map((_, idx) => (
                                 <div
-                                  key={mNum}
-                                  className="flex flex-col items-center"
-                                >
-                                  <span
-                                    className={`text-[11px] tabular-nums ${
-                                      isCurrentMonth
-                                        ? 'font-bold text-[#202320]'
-                                        : 'text-[#8c948a]'
-                                    }`}
-                                  >
-                                    {mNum}
-                                  </span>
-                                  {isCurrentMonth && (
-                                    <span className="w-1 h-1 rounded-full bg-[#202320] mt-0.5" />
-                                  )}
-                                </div>
-                              );
-                            })}
+                                  key={idx}
+                                  className="w-full rounded-t-[5px] bg-[#eceeed]"
+                                  style={{ height: `${18 + ((idx * 17) % 36)}px` }}
+                                />
+                              ))}
+                            </div>
+                            <p className="mt-2.5 text-[11px] text-[#8c948a]">
+                              월별 실제 관찰 빈도를 확인하고 있어요...
+                            </p>
                           </div>
-                        </div>
+                        ) : !hasRealHistogram ? (
+                          <div className="mt-3 rounded-[14px] bg-[#f6f7f5] px-3.5 py-3 text-[12px] text-[#6d746b] leading-relaxed">
+                            iNaturalist에 축적된 월별 관찰 통계가 부족해 그래프를 표시하지 않았어요.
+                          </div>
+                        ) : (
+                          <>
+                            {/* 12-Month Bar Chart */}
+                            <div className="mt-4">
+                              <div className="grid grid-cols-12 gap-1.5 items-end h-[72px]">
+                                {monthCounts.map((count, idx) => {
+                                  const ratio = count / maxMonthCount;
+                                  const isPeak = ratio >= 0.65;
+                                  const isModerate = !isPeak && ratio >= 0.18;
+                                  const barHeightPx = Math.max(
+                                    4,
+                                    Math.round(ratio * 66)
+                                  );
+                                  const isSelected = chartTooltip?.idx === idx;
+                                  return (
+                                    <button
+                                      key={idx}
+                                      type="button"
+                                      aria-label={`${idx + 1}월 관찰 빈도`}
+                                      onClick={() =>
+                                        setChartTooltip((prev) =>
+                                          prev?.idx === idx ? null : { idx, count }
+                                        )
+                                      }
+                                      className="h-full flex items-end justify-center cursor-pointer focus:outline-none relative"
+                                    >
+                                      {isSelected && (
+                                        <span className="absolute -top-6 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-[#202320] text-white text-[10px] font-semibold whitespace-nowrap z-20">
+                                          {idx + 1}월 {count.toLocaleString()}건
+                                        </span>
+                                      )}
+                                      <div
+                                        className={`w-full rounded-t-[5px] transition-all ${
+                                          isSelected
+                                            ? 'bg-[#202320]'
+                                            : isPeak
+                                            ? 'bg-[#a7e026]'
+                                            : isModerate
+                                            ? 'bg-[#d7ef8a]'
+                                            : 'bg-[#eaede9]'
+                                        }`}
+                                        style={{ height: `${barHeightPx}px` }}
+                                      />
+                                    </button>
+                                  );
+                                })}
+                              </div>
 
-                        {/* Legend */}
-                        <div className="flex items-center gap-4 mt-3 text-[11px] text-[#6d746b]">
-                          <span className="flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full bg-[#b5e635]" />
-                            <span>자주 목격</span>
-                          </span>
-                          <span className="flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full bg-[#dff495]" />
-                            <span>보여요</span>
-                          </span>
-                          <span className="flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full bg-[#e6e9e5]" />
-                            <span>드물어요</span>
-                          </span>
-                        </div>
+                              {/* Month Numbers Row */}
+                              <div className="grid grid-cols-12 gap-1.5 text-center mt-1.5">
+                                {monthCounts.map((_, idx) => {
+                                  const mNum = idx + 1;
+                                  const isCurrentMonth = mNum === currentMonthNum;
+                                  return (
+                                    <div
+                                      key={mNum}
+                                      className="flex flex-col items-center"
+                                    >
+                                      <span
+                                        className={`text-[11px] tabular-nums ${
+                                          isCurrentMonth
+                                            ? 'font-bold text-[#202320]'
+                                            : 'text-[#6d746b]'
+                                        }`}
+                                      >
+                                        {mNum}
+                                      </span>
+                                      {isCurrentMonth && (
+                                        <span className="w-1 h-1 rounded-full bg-[#202320] mt-0.5" />
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            {/* Legend */}
+                            <div className="flex items-center gap-4 mt-3.5 text-[12px] text-[#6d746b]">
+                              <span className="flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-full bg-[#a7e026]" />
+                                <span>자주 목격</span>
+                              </span>
+                              <span className="flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-full bg-[#d7ef8a]" />
+                                <span>보여요</span>
+                              </span>
+                              <span className="flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-full bg-[#e6e9e5]" />
+                                <span>드물어요</span>
+                              </span>
+                            </div>
+                          </>
+                        )}
                       </div>
 
-                      {/* 3. 소리 Card — §0: CC0 · CC BY 녹음이 있을 때만 표시, 없으면 숨김 */}
-                      {audioData?.url && (
-                        <div className="bg-white rounded-[20px] border border-[#e6e9e5] overflow-hidden">
+                      {/* 3. 소리 Card — 발성 생물군에서 검증된 CC0/CC BY 실녹음이 있을 때만 표시 (식물·균류 제외) */}
+                      {!isPlant && !isFungi && !isNonVocalByMeta && Boolean(audioData?.url) && (
+                        <div className="bg-white rounded-[22px] border border-[#eceeed] overflow-hidden shadow-[0_1px_4px_rgba(0,0,0,0.02)]">
                           <button
                             type="button"
                             onClick={() => toggleCategory('sound')}
-                            className="w-full px-4 py-3.5 flex items-center justify-between text-left cursor-pointer hover:bg-[#fafbfa] transition-colors"
+                            className="w-full px-4 py-4 flex items-center justify-between text-left cursor-pointer hover:bg-[#fafbfa] transition-colors"
                           >
                             <div className="flex items-center gap-2">
                               <Music className="w-4 h-4 text-[#8c948a]" />
-                              <span className="text-[14px] font-bold text-[#202320]">
+                              <span className="text-[15px] font-bold text-[#202320]">
                                 소리
                               </span>
                             </div>
@@ -3377,13 +3636,13 @@ export const DetailView: React.FC<DetailViewProps> = ({
                           {expandedCategories.sound && (
                             <div className="px-4 pb-4 space-y-2.5">
                               <MorphingAudioPlayer
-                                audioUrl={audioData.url}
-                                audioTitle={audioData.title}
-                                sourceLabel={audioData.source}
+                                audioUrl={audioData?.url}
+                                audioTitle={audioData?.title || `${specimen.koreanName} 야생 녹음`}
+                                sourceLabel={audioData?.source || '야생 녹음'}
                                 audioRef={audioRef}
                                 isPlaying={isPlayingAudio}
                                 currentTime={audioCurrentTime}
-                                duration={audioDuration}
+                                duration={audioDuration || 12}
                                 isMuted={isMuted}
                                 onPlay={handlePlayAudio}
                                 onPause={handlePauseAudio}
@@ -3398,13 +3657,13 @@ export const DetailView: React.FC<DetailViewProps> = ({
                                 specimenName={specimen.koreanName}
                               />
 
-                              <p className="text-[11px] text-[#8c948a] truncate">
-                                {`${audioData.author || '야생 현장 녹음'} · ${audioData.source}`}
+                              <p className="text-[12px] text-[#6d746b] truncate">
+                                {`${audioData?.author || '야생 현장 녹음'} · ${audioData?.source}`}
                               </p>
 
                               <audio
                                 ref={audioRef}
-                                src={audioData.url}
+                                src={audioData?.url}
                                 preload="metadata"
                                 onTimeUpdate={() => {
                                   if (audioRef.current) {
@@ -3422,31 +3681,35 @@ export const DetailView: React.FC<DetailViewProps> = ({
                                   setIsPlayingAudio(false);
                                   setAudioCurrentTime(0);
                                 }}
+                                onError={() => {
+                                  setIsPlayingAudio(false);
+                                  setAudioData(null);
+                                }}
                               />
                             </div>
                           )}
                         </div>
                       )}
 
-                      {/* 4. 6 Tag-Chip Accordion Cards */}
+                      {/* 4. Compact Collapsible Detail Accordion Cards (C-05b clean collapsed header) */}
                       <div className="space-y-2.5">
                         {accordionItems.map((item) => {
                           const isOpen = Boolean(expandedCategories[item.key]);
                           return (
                             <div
                               key={item.key}
-                              className="bg-white rounded-[20px] border border-[#e6e9e5] overflow-hidden"
+                              className="bg-white rounded-[22px] border border-[#eceeed] overflow-hidden shadow-[0_1px_4px_rgba(0,0,0,0.02)]"
                             >
                               <button
                                 type="button"
                                 onClick={() => toggleCategory(item.key)}
-                                className="w-full px-4 pt-3.5 pb-2.5 flex items-center justify-between text-left cursor-pointer hover:bg-[#fafbfa] transition-colors"
+                                className="w-full px-4 py-4 flex items-center justify-between text-left cursor-pointer hover:bg-[#fafbfa] transition-colors"
                               >
                                 <div className="flex items-center gap-2">
-                                  <span className="text-[15px] leading-none">
+                                  <span className="text-[16px] leading-none">
                                     {item.emoji}
                                   </span>
-                                  <span className="text-[14px] font-bold text-[#202320]">
+                                  <span className="text-[15px] font-bold text-[#202320]">
                                     {item.title}
                                   </span>
                                 </div>
@@ -3457,16 +3720,13 @@ export const DetailView: React.FC<DetailViewProps> = ({
                                 )}
                               </button>
 
-                              {/* Clean Unboxed Summary Line */}
-                              {item.pills.length > 0 && (
-                                <p className="px-4 pb-3.5 text-[12px] text-[#6d746b] leading-snug truncate">
-                                  {item.pills.join(' · ')}
-                                </p>
-                              )}
-
-                              {/* Expanded Full Description */}
                               {isOpen && (
-                                <div className="px-4 pb-4 pt-2.5 border-t border-[#f0f2ef] bg-[#fafbfa]">
+                                <div className="px-4 pb-4 pt-2.5 border-t border-[#f0f2ef] bg-[#fafbfa] space-y-2">
+                                  {item.pills.length > 0 && (
+                                    <p className="text-[12px] text-[#8c948a] font-medium">
+                                      {item.pills.join(' · ')}
+                                    </p>
+                                  )}
                                   <p className="text-[13px] text-[#4a5248] leading-[1.6] break-keep">
                                     {item.body}
                                   </p>
@@ -3482,9 +3742,11 @@ export const DetailView: React.FC<DetailViewProps> = ({
                         const dynamicSourceLabels: string[] = [];
                         if (gbifData?.usageKey) dynamicSourceLabels.push('GBIF Backbone (CC BY 4.0)');
                         if (inatData?.id || inatHistogram) dynamicSourceLabels.push('iNaturalist');
-                        if (specimen.wikiUrl) dynamicSourceLabels.push('Wikipedia (CC BY-SA 4.0)');
-                        if (staticEcoDetail) dynamicSourceLabels.push('모아로그 생태 도감 DB');
-                        if (liveEcologyDetail || livePhotoArtScore) dynamicSourceLabels.push('Gemini AI 해설');
+                        if (specimen.wikiUrl || liveWikiSummary) dynamicSourceLabels.push('Wikipedia (CC BY-SA 4.0)');
+                        if (staticEcoDetail || (liveEcologyDetail && !isEcologyDetailAi)) {
+                          dynamicSourceLabels.push('모아로그 생태 도감 DB');
+                        }
+                        if (isEcologyDetailAi || isPhotoArtAi) dynamicSourceLabels.push('Gemini AI 해설');
                         if (audioData?.url) {
                           dynamicSourceLabels.push(audioData.source.includes('xeno-canto') ? 'xeno-canto 녹음' : 'iNaturalist 녹음');
                         }
@@ -3509,261 +3771,116 @@ export const DetailView: React.FC<DetailViewProps> = ({
                 })()}
               </div>
             )}
+
+          {/* Floating Bottom-Right Dr. Moa Graduation-Cap FAB & Tooltip (C-05t / C-06) */}
+          {!getUnder14DesignFlags(userAccount).under14 && (
+            <div className="fixed bottom-6 right-5 sm:right-[calc(50%-236px)] z-40 flex items-center gap-2.5">
+              <AnimatePresence>
+                {showDrMoaTooltip && (
+                  <motion.button
+                    type="button"
+                    initial={{ opacity: 0, x: 8 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: 8 }}
+                    onClick={() => {
+                      dismissDrMoaTooltip();
+                      setIsAiChatOpen(true);
+                    }}
+                    className="relative bg-[#323632]/95 text-white text-[12px] font-medium px-3.5 py-2 rounded-[12px] shadow-xl text-center leading-snug cursor-pointer whitespace-nowrap"
+                  >
+                    <span className="block">더 궁금한 건</span>
+                    <span className="block">척척박사님께 여쭤봐요!</span>
+                    <span className="absolute top-1/2 -right-1 -translate-y-1/2 w-2.5 h-2.5 bg-[#323632] rotate-45 rounded-[1px]" />
+                  </motion.button>
+                )}
+              </AnimatePresence>
+
+              <button
+                type="button"
+                onClick={() => {
+                  dismissDrMoaTooltip();
+                  if (userStats?.isProUser) triggerQuestEvent('ask_dr_moa');
+                  setIsAiChatOpen(true);
+                }}
+                className="w-13 h-13 rounded-full bg-white border border-[#eceeed] shadow-[0_6px_22px_rgba(0,0,0,0.12)] hover:scale-105 active:scale-95 transition-transform flex items-center justify-center cursor-pointer"
+                aria-label="척척박사에게 물어보기"
+                title="척척박사에게 물어보기"
+              >
+                <svg viewBox="0 0 28 28" className="w-7 h-7" fill="none">
+                  <path
+                    d="M14 5L3 10.5L14 16L25 10.5L14 5Z"
+                    fill="#181a18"
+                  />
+                  <path
+                    d="M7.5 13.5V18.8C7.5 20.5 10.4 22 14 22C17.6 22 20.5 20.5 20.5 18.8V13.5L14 16.8L7.5 13.5Z"
+                    fill="#181a18"
+                  />
+                  <path
+                    d="M23.5 11.2V17"
+                    stroke="#a3e635"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  />
+                  <circle cx="23.5" cy="18" r="1.4" fill="#a3e635" />
+                </svg>
+              </button>
+            </div>
+          )}
         </div>
       </motion.div>
 
-      {/* Edit Specimen Modal */}
-      {/* Full-Screen Lightbox Zoom Modal (무료: 상단 업그레이드 헤더 / 프로: 원본 + Live 재생, 14세 미만 공유 숨김) */}
-      <AnimatePresence>
-        {isZoomModalOpen && (() => {
-          const isPro = Boolean(userStats?.isProUser);
-          const { showShare } = getUnder14DesignFlags(userAccount);
-          return (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              className="fixed inset-0 z-[120] bg-stone-950/95 backdrop-blur-2xl flex flex-col justify-between p-4 sm:p-6 overflow-hidden select-none"
-            >
-              {/* Top Bar */}
-              <div className="flex items-center justify-between text-white pb-3 border-b border-stone-800 gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Maximize2 className="w-5 h-5 text-[#c4eb43] shrink-0" />
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-bold text-white truncate">{specimen.koreanName}</h3>
-                    <p className="text-[10px] text-stone-400 font-mono truncate">
-                      {isPro ? '원본 크게 보기' : '사진 크게 보기'} · #{selectedObservationIndex + 1}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {!isPro && onOpenSubscriptionModal && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsZoomModalOpen(false);
-                        onOpenSubscriptionModal();
-                      }}
-                      className="px-3 py-1.5 rounded-full bg-[#c4eb43] text-[#202320] text-xs font-bold hover:opacity-90 transition-opacity cursor-pointer"
-                    >
-                      업그레이드
-                    </button>
-                  )}
-                  {isPro && (
-                    <button
-                      type="button"
-                      onClick={handleToggleLivePhoto}
-                      className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                        isLivePlaying
-                          ? 'bg-[#c4eb43] text-[#202320]'
-                          : 'bg-white/10 hover:bg-white/20 text-white'
-                      }`}
-                    >
-                      <Play className="w-3 h-3 fill-current" />
-                      <span>{isLivePlaying ? `LIVE ${liveSecondsLeft}s` : 'Live'}</span>
-                    </button>
-                  )}
-                  {showShare && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsZoomModalOpen(false);
-                        setIsShareBottomSheetOpen(true);
-                      }}
-                      className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-all cursor-pointer active:scale-90"
-                      title="공유"
-                    >
-                      <Share2 className="w-4 h-4" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setIsZoomModalOpen(false)}
-                    className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-all cursor-pointer active:scale-90"
-                    title="닫기"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-              </div>
+      {/* C-06b: Score Rubric Modal */}
+      <ScoreRubricModal
+        isOpen={isScoreRubricOpen}
+        onClose={() => setIsScoreRubricOpen(false)}
+      />
 
-              {/* Middle Canvas Stage */}
-              <div className="flex-1 flex items-center justify-center my-3 overflow-hidden relative">
-                <div className="w-full max-w-sm sm:max-w-md aspect-square bg-stone-900 rounded-2xl overflow-hidden shadow-2xl border border-white/10 flex items-center justify-center relative">
-                  {(!isPro || visualTheme === 'photo') && currentObsPhoto && (
-                    <motion.img
-                      src={currentObsPhoto}
-                      alt={specimen.koreanName}
-                      referrerPolicy="no-referrer"
-                      animate={
-                        isPro && isLivePlaying
-                          ? { scale: [1, 1.045, 1.02, 1.05, 1], x: [0, -2, 2, -1, 0] }
-                          : { scale: 1, x: 0 }
-                      }
-                      transition={
-                        isPro && isLivePlaying
-                          ? { duration: 3.5, ease: 'easeInOut', repeat: Infinity }
-                          : { duration: 0.2 }
-                      }
-                      className="w-full h-full object-contain"
-                    />
-                  )}
+      {/* C-06h: Fullscreen Black Lightbox Viewer */}
+      <FullscreenPhotoModal
+        isOpen={isZoomModalOpen}
+        onClose={() => setIsZoomModalOpen(false)}
+        specimenName={specimen.koreanName}
+        observations={displayObservations}
+        selectedIndex={selectedObservationIndex}
+        onChangeIndex={setSelectedObservationIndex}
+        fallbackPhoto={currentObsPhoto}
+        onDownload={handleDirectDownloadCurrentPhoto}
+        onEdit={() => {
+          setEditInitialTab('species');
+          setIsEditModalOpen(true);
+        }}
+      />
 
-                  {isPro && visualTheme === 'sticker_classic' && currentStickerPhoto && (
-                    <div className="w-full h-full flex flex-col items-center justify-center p-6 bg-radial from-stone-800 to-stone-950 relative">
-                      <img
-                        src={currentStickerPhoto}
-                        alt={`${specimen.koreanName} 스티커`}
-                        referrerPolicy="no-referrer"
-                        className="max-w-[85%] max-h-[85%] object-contain drop-shadow-[0_20px_35px_rgba(0,0,0,0.8)]"
-                        style={{
-                          filter:
-                            'drop-shadow(3px 3px 0 #ffffff) drop-shadow(-3px -3px 0 #ffffff) drop-shadow(3px -3px 0 #ffffff) drop-shadow(-3px 3px 0 #ffffff)',
-                        }}
-                      />
-                      <div className="absolute bottom-6 left-1/2 -translate-x-1/2 px-3 py-1 bg-white/95 text-stone-900 rounded-full text-xs font-black font-mono shadow-xl flex items-center gap-1.5 border border-stone-200">
-                        <Award className="w-4 h-4 text-emerald-600" />
-                        <span>생태 스티커 No.{specimen.number || '001'}</span>
-                      </div>
-                    </div>
-                  )}
-
-                  {isPro && visualTheme === 'stamp_vintage' && currentObsPhoto && (
-                    <div className="w-full h-full flex items-center justify-center p-4 bg-radial from-stone-900 to-[#121615]">
-                      <div className="relative w-[260px] h-[290px] bg-[#F7F4EB] rounded-lg p-3 shadow-2xl border-4 border-dashed border-[#D4C5A9] flex flex-col justify-between overflow-hidden text-stone-900">
-                        <div className="flex items-center justify-between border-b border-[#D4C5A9] pb-1">
-                          <span className="text-[9px] font-serif font-black tracking-widest text-[#5C4D3C] uppercase">
-                            KOREA BIODIVERSITY
-                          </span>
-                          <span className="text-xs font-mono font-black text-[#A8422B]">
-                            ₩800
-                          </span>
-                        </div>
-                        <div className="my-1 flex-1 rounded overflow-hidden border border-[#D4C5A9] bg-stone-950 relative">
-                          <img
-                            src={currentObsPhoto}
-                            alt=""
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover sepia-[0.15]"
-                          />
-                        </div>
-                        <div className="flex items-end justify-between pt-1 border-t border-[#D4C5A9]">
-                          <div>
-                            <p className="text-xs font-black text-[#382F24] font-serif truncate">
-                              {specimen.koreanName}
-                            </p>
-                          </div>
-                          <span className="text-[9px] font-mono font-bold bg-[#E8DEC8] text-[#5C4D3C] px-1.5 py-0.5 rounded">
-                            VERIFIED
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {isPro && visualTheme === 'collector_card' && currentObsPhoto && (
-                    <div className="w-full h-full flex items-center justify-center p-4 bg-radial from-stone-900 to-black">
-                      <div className="relative w-[260px] h-[290px] rounded-2xl bg-gradient-to-b from-stone-800 via-stone-900 to-stone-950 p-3 shadow-2xl border-2 border-[#c4eb43]/50 flex flex-col justify-between text-white">
-                        <div className="flex items-center justify-between border-b border-white/15 pb-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[10px] font-mono font-black text-[#c4eb43]">
-                              {specimen.number || 'No.001'}
-                            </span>
-                            <h4 className="text-xs font-black text-white">
-                              {specimen.koreanName}
-                            </h4>
-                          </div>
-                          <span className="bg-[#c4eb43] text-[#202320] text-[10px] font-black px-1.5 py-0.5 rounded-md">
-                            {photoArtScore.grade}
-                          </span>
-                        </div>
-                        <div className="relative my-1.5 flex-1 rounded-xl overflow-hidden border border-white/10">
-                          <img
-                            src={currentObsPhoto}
-                            alt=""
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-                        <div className="grid grid-cols-4 gap-1 text-center bg-white/5 p-1.5 rounded-xl border border-white/10">
-                          <div>
-                            <span className="text-[8px] text-stone-400 block">배율</span>
-                            <span className="text-[10px] font-mono font-bold text-[#c4eb43]">
-                              {photoArtScore.scale}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-[8px] text-stone-400 block">시선</span>
-                            <span className="text-[10px] font-mono font-bold text-[#c4eb43]">
-                              {photoArtScore.gaze}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-[8px] text-stone-400 block">배경</span>
-                            <span className="text-[10px] font-mono font-bold text-[#c4eb43]">
-                              {photoArtScore.background}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-[8px] text-stone-400 block">선명도</span>
-                            <span className="text-[10px] font-mono font-bold text-[#c4eb43]">
-                              {photoArtScore.sharpness}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Bottom Bar: Pro theme picker OR Free upgrade prompt */}
-              {isPro ? (
-                <div className="space-y-2.5 bg-stone-900/90 backdrop-blur-md p-3 rounded-2xl border border-white/15">
-                  <div className="flex items-center justify-center gap-2 overflow-x-auto scrollbar-none py-0.5">
-                    {visualThemesList.map((item) => {
-                      const isActive = visualTheme === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => setVisualTheme(item.id)}
-                          className={`px-3 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer active:scale-95 whitespace-nowrap ${
-                            isActive
-                              ? 'bg-[#c4eb43] text-[#202320] shadow-lg'
-                              : 'bg-stone-800 text-stone-300 hover:text-white hover:bg-stone-700'
-                          }`}
-                        >
-                          <span className="text-sm">{item.icon}</span>
-                          <span>{item.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : (
-                <div className="bg-stone-900/90 backdrop-blur-md px-4 py-3 rounded-2xl border border-white/15 flex items-center justify-between gap-3">
-                  <p className="text-xs text-stone-300">
-                    이용권 구독 시 원본 화질과 Live 포토를 볼 수 있어요
-                  </p>
-                  {onOpenSubscriptionModal && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsZoomModalOpen(false);
-                        onOpenSubscriptionModal();
-                      }}
-                      className="px-3 py-1.5 rounded-xl bg-white text-[#202320] text-xs font-bold shrink-0 cursor-pointer"
-                    >
-                      자세히 보기
-                    </button>
-                  )}
-                </div>
-              )}
-            </motion.div>
-          );
-        })()}
-      </AnimatePresence>
+      {/* C-06j / C-06k: Interactive Discovery Location Modal */}
+      <DiscoveryLocationModal
+        isOpen={isDiscoveryLocationOpen}
+        onClose={() => setIsDiscoveryLocationOpen(false)}
+        specimen={specimen}
+        activeObsIndex={selectedObservationIndex}
+        onSaveLocation={(nextCoord) => {
+          if (onUpdateSpecimen) {
+            const updatedObs = displayObservations.map((obs, idx) =>
+              idx === selectedObservationIndex
+                ? { ...obs, location: nextCoord.name }
+                : obs
+            );
+            onUpdateSpecimen({
+              ...specimen,
+              locationCoord: {
+                ...(specimen.locationCoord || { x: 50, y: 50 }),
+                name: nextCoord.name,
+                city: nextCoord.city,
+                district: nextCoord.district,
+                lat: nextCoord.lat,
+                lng: nextCoord.lng,
+              },
+              observations: updatedObs,
+            });
+          }
+          setIsDiscoveryLocationOpen(false);
+          triggerActionToast('발견 위치를 저장했어요');
+        }}
+      />
 
       {isEditModalOpen && (
         <EditSpecimenModal
@@ -3772,6 +3889,11 @@ export const DetailView: React.FC<DetailViewProps> = ({
           initialTab={editInitialTab}
           onClose={() => setIsEditModalOpen(false)}
           onSave={(updated) => {
+            const prevMemo = specimen.observations?.[selectedObservationIndex]?.memo || '';
+            const nextMemo = updated.observations?.[selectedObservationIndex]?.memo || '';
+            if (nextMemo.trim() && nextMemo.trim() !== prevMemo.trim()) {
+              triggerQuestEvent('memo_write');
+            }
             if (onUpdateSpecimen) onUpdateSpecimen(updated);
             setIsEditModalOpen(false);
           }}
@@ -3802,6 +3924,10 @@ export const DetailView: React.FC<DetailViewProps> = ({
           userStats={userStats}
           userAccount={userAccount}
           onClose={() => setIsAiChatOpen(false)}
+          onOpenSubscriptionModal={(ctx) => {
+            setIsAiChatOpen(false);
+            onOpenSubscriptionModal?.(ctx || 'chatbot_limit');
+          }}
         />
       )}
 
@@ -4230,20 +4356,20 @@ export const DetailView: React.FC<DetailViewProps> = ({
               href: `https://www.inaturalist.org/taxa/${inatData.id}`,
             });
           }
-          if (specimen.wikiUrl) {
+          if (specimen.wikiUrl || liveWikiSummary) {
             items.push({
               label: 'Wikipedia (CC BY-SA 4.0)',
-              detail: `${specimen.koreanName} 백과 원문 링크`,
-              href: specimen.wikiUrl,
+              detail: `${specimen.koreanName} 백과 요약`,
+              href: specimen.wikiUrl || `https://ko.wikipedia.org/wiki/${encodeURIComponent(specimen.koreanName)}`,
             });
           }
-          if (staticEcoDetail) {
+          if (staticEcoDetail || (liveEcologyDetail && !isEcologyDetailAi)) {
             items.push({
               label: '모아로그 생태 도감 DB',
-              detail: staticEcoDetail.lynxBirdLifeNote || '종별 동정 포인트 · 서식 특성 데이터',
+              detail: staticEcoDetail?.lynxBirdLifeNote || '종별 동정 포인트 · 서식 특성 기준 데이터',
             });
           }
-          if (liveEcologyDetail || livePhotoArtScore) {
+          if (isEcologyDetailAi || isPhotoArtAi) {
             items.push({
               label: 'Gemini AI 생태 · 사진 분석',
               detail: '관찰 포인트 요약 및 포착 구도 분석 (참고용)',
@@ -4259,28 +4385,63 @@ export const DetailView: React.FC<DetailViewProps> = ({
         })()}
       />
 
-      {/* 5-second Undo Toast after deleting a photo */}
+      {/* Floating Bottom Toasts: C-06c Cover Changed · C-06d Photo Deleted · C-06i 10th Observation Milestone */}
       <AnimatePresence>
-        {undoPhotoState && (
+        {(undoCoverState || undoPhotoState || milestoneToastCount) && (
           <motion.div
-            initial={{ opacity: 0, y: 20 }}
+            initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 20 }}
-            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[130] w-[calc(100%-32px)] max-w-md bg-[#202320] text-white px-4 py-3 rounded-2xl shadow-2xl flex items-center justify-between gap-3"
+            exit={{ opacity: 0, y: 18 }}
+            className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[130] w-[calc(100%-32px)] max-w-md bg-[#565a55]/95 backdrop-blur-md text-white px-4 py-3 rounded-[18px] shadow-2xl flex items-center justify-between gap-3"
           >
-            <div className="min-w-0">
-              <p className="text-[13px] font-bold">사진을 삭제했어요</p>
-              <p className="text-[11px] text-white/70 mt-0.5">
-                뱃지 · XP · 무료 칸은 복구되지 않아요
-              </p>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-5 h-5 rounded-full bg-white text-[#565a55] flex items-center justify-center text-[12px] font-black shrink-0">
+                i
+              </span>
+              <span className="text-[13px] sm:text-[14px] font-semibold truncate">
+                {undoPhotoState
+                  ? '사진을 삭제했어요'
+                  : undoCoverState
+                  ? '대표 사진으로 바꿨어요'
+                  : `꾸준히 관찰하셨네요 · 같은 생물 ${milestoneToastCount}번째 기록`}
+              </span>
             </div>
-            <button
-              type="button"
-              onClick={handleUndoPhotoDelete}
-              className="px-3 py-1.5 rounded-xl bg-[#c4eb43] text-[#202320] text-[12px] font-bold shrink-0 cursor-pointer"
-            >
-              되돌리기
-            </button>
+
+            {undoPhotoState ? (
+              <button
+                type="button"
+                onClick={handleUndoPhotoDelete}
+                className="px-4 py-2 rounded-[12px] bg-white hover:bg-[#f4f5f4] text-[#202320] text-[13px] font-bold shrink-0 cursor-pointer transition-colors"
+              >
+                되돌리기
+              </button>
+            ) : undoCoverState ? (
+              <button
+                type="button"
+                onClick={handleUndoCoverChange}
+                className="px-4 py-2 rounded-[12px] bg-white hover:bg-[#f4f5f4] text-[#202320] text-[13px] font-bold shrink-0 cursor-pointer transition-colors"
+              >
+                되돌리기
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  if (milestoneToastCount) {
+                    try {
+                      localStorage.setItem(
+                        `moalog_detail_milestone_${specimen.id}_${milestoneToastCount}`,
+                        'dismissed'
+                      );
+                    } catch {}
+                  }
+                  setMilestoneToastCount(null);
+                }}
+                className="px-4 py-2 rounded-[12px] bg-white hover:bg-[#f4f5f4] text-[#202320] text-[13px] font-bold shrink-0 cursor-pointer transition-colors"
+              >
+                확인
+              </button>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

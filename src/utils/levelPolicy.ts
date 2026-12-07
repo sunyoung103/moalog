@@ -20,11 +20,12 @@ export function getUnder14DesignFlags(userAccount?: UserAccount): Under14DesignF
 }
 
 /**
- * 5-1. 레벨 n에 필요한 누적 XP 공식: (n - 1) * (5 * n + 20)
+ * 5-1. 레벨 n에 필요한 누적 XP 공식: 10 × (n² − 1)
+ * 다음 레벨까지 20n + 10 (Lv5: 240 · Lv10: 990 · Lv20: 3,990 · Lv30: 8,990)
  */
 export function getRequiredXpForLevel(level: number): number {
   if (level <= 1) return 0;
-  return (level - 1) * (5 * level + 20);
+  return 10 * (level * level - 1);
 }
 
 export function getLevelFromXp(xp: number): number {

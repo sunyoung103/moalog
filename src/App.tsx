@@ -6,9 +6,9 @@ import { MAP_COMMUNITY_STORAGE_KEYS, isSpecimenProtected } from './data/communit
 import {
   evaluateExplorerBadges,
   EvaluatedBadge,
-  TOTAL_POLICY_BADGES_ADULT,
-  TOTAL_POLICY_BADGES_UNDER14,
 } from './data/badges';
+import { getAppFeatureFlags } from './utils/launchPolicy';
+import { getLocalDateKey } from './utils/dailyQuests';
 import { obfuscateCoordinates, getProtectedRegionLabel } from './utils/imagePrivacy';
 import { Navigation } from './components/Navigation';
 import { Header } from './components/Header';
@@ -17,7 +17,7 @@ import { LensView } from './components/LensView';
 import { FieldMapView } from './components/FieldMapView';
 import { DetailView } from './components/DetailView';
 import { MyPageModal } from './components/MyPageModal';
-import { SubscriptionModal } from './components/SubscriptionModal';
+import { SubscriptionModal, ProUpsellContext } from './components/SubscriptionModal';
 import { LoginModal } from './components/LoginModal';
 import { OnboardingModal, OnboardingCompletePayload } from './components/OnboardingModal';
 import { HotspotGuideModal } from './components/HotspotGuideModal';
@@ -42,6 +42,7 @@ import {
   syncRepresentativeStickerImage,
 } from './utils/representativePhoto';
 import { syncSilentCameraStorage, syncHapticsStorage } from './utils/cutoutHelper';
+import { syncAutoTranslator, teardownAutoTranslator } from './utils/autoTranslator';
 
 const DEFAULT_USER_STATS: UserStats = {
   freeScans: 10,
@@ -63,6 +64,12 @@ const DEFAULT_USER_STATS: UserStats = {
   showEnglishNameWithLocal: true,
   questAlertsEnabled: true,
   captureBadgeAlertsEnabled: true,
+  masterAlertsEnabled: true,
+  marketingAlertsEnabled: false,
+  liveActivityAlertsEnabled: true,
+  captureRecordsPublic: true,
+  badgeHistoryPublic: true,
+  hideFromRanking: false,
   saveCapturedPhotosToDevice: false,
   mapSettings: {
     defaultVisibility: 'public',
@@ -161,11 +168,26 @@ export default function App() {
   // Modals & overlay states
   const [selectedSpecimen, setSelectedSpecimen] = useState<Specimen | null>(null);
   const [isMyPageOpen, setIsMyPageOpen] = useState(false);
+  const [myPageInitialSubPage, setMyPageInitialSubPage] = useState<'main' | 'notifications' | 'privacy'>('main');
+  const openMyPageWithSubPage = (subPage: 'main' | 'notifications' | 'privacy' = 'main') => {
+    setMyPageInitialSubPage(subPage);
+    setIsMyPageOpen(true);
+  };
   const [isArchiveDetailOpen, setIsArchiveDetailOpen] = useState(false);
   const [isReportSubTabActive, setIsReportSubTabActive] = useState(false);
   const [openReportSearchNonce, setOpenReportSearchNonce] = useState(0);
   const [openMapSettingsNonce, setOpenMapSettingsNonce] = useState(0);
   const [isSubscriptionOpen, setIsSubscriptionOpen] = useState(false);
+  const [subscriptionContext, setSubscriptionContext] = useState<ProUpsellContext>('general');
+  const [subscriptionPendingSpecimen, setSubscriptionPendingSpecimen] = useState<Specimen | null>(null);
+  const openSubscriptionModal = (
+    context: ProUpsellContext = 'general',
+    pendingSp: Specimen | null = null
+  ) => {
+    setSubscriptionContext(context);
+    setSubscriptionPendingSpecimen(pendingSp);
+    setIsSubscriptionOpen(true);
+  };
   const [isLoginOpen, setIsLoginOpen] = useState(false);
   const [isHotspotsOpen, setIsHotspotsOpen] = useState(false);
   const [isQuestModalOpen, setIsQuestModalOpen] = useState(false);
@@ -298,10 +320,49 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem('moalog_user_stats', JSON.stringify(userStats));
+      if (userStats.isProUser) {
+        localStorage.setItem('moalog_was_pro_user', 'true');
+      }
     } catch {}
     syncSilentCameraStorage(userStats.soundEnabled !== false);
     syncHapticsStorage(userStats.hapticsEnabled !== false);
   }, [userStats]);
+
+  // Listen for daily quest XP awards across views
+  useEffect(() => {
+    const handleQuestXp = (e: Event) => {
+      const xp = Number((e as CustomEvent)?.detail?.xp || 0);
+      if (xp > 0) {
+        setUserStats((prev) => ({ ...prev, exp: (prev.exp || 0) + xp }));
+      }
+    };
+    window.addEventListener('moalog_xp_earned', handleQuestXp);
+    return () => window.removeEventListener('moalog_xp_earned', handleQuestXp);
+  }, []);
+
+  // Automatic daily attendance recognition on app visit (§4)
+  useEffect(() => {
+    if (isOnboardingOpen) return;
+    try {
+      const todayKey = getLocalDateKey(new Date());
+      const yesterdayKey = getLocalDateKey(new Date(Date.now() - 24 * 60 * 60 * 1000));
+      const lastVisitDate = localStorage.getItem('moalog_last_attendance_date');
+      if (lastVisitDate !== todayKey) {
+        localStorage.setItem('moalog_last_attendance_date', todayKey);
+        setUserStats((prev) => {
+          const nextStreak =
+            lastVisitDate === yesterdayKey ? Math.max(1, (prev.streakDays || 0) + 1) : 1;
+          return { ...prev, streakDays: nextStreak };
+        });
+        if (userStats.questAlertsEnabled !== false) {
+          const t = window.setTimeout(() => {
+            setIsAttendanceModalOpen(true);
+          }, 500);
+          return () => window.clearTimeout(t);
+        }
+      }
+    } catch {}
+  }, [isOnboardingOpen]);
 
   // Keep userStats.freeScans strictly synced with active collected count for free users
   // (covers deletion, restoration, permanent delete, trash empty, pending confirmation, and referral bonuses)
@@ -334,7 +395,12 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    syncAutoTranslator(userStats.language || 'ko');
+  }, [userStats.language]);
+
+  useEffect(() => {
     return () => {
+      teardownAutoTranslator();
       if (toastTimerRef.current) {
         window.clearTimeout(toastTimerRef.current);
       }
@@ -352,11 +418,20 @@ export default function App() {
     }, 3000);
   };
 
-  // Non-badge Easter Eggs evaluator (Pure live-lens time-of-day + 10th live observation per species)
+  const normalizeEasterCategory = (raw?: string): string => {
+    const c = (raw || '').toLowerCase();
+    if (c === 'amphibians' || c === 'reptiles' || c === 'herptiles') return 'herptiles';
+    if (c === 'arachnids' || c === 'mollusks' || c === 'crustaceans' || c === 'invertebrates') return 'invertebrates';
+    return c || 'plants';
+  };
+
+  // Non-badge Easter Eggs evaluator (3 confirmed: 한밤의 올빼미, 단골손님 10일, 다섯 갈래)
   const evaluateNonBadgeEasterEggs = (
     targetSpecimen: Specimen,
     liveObs: Observation | undefined,
-    statsSnapshot: UserStats
+    statsSnapshot: UserStats,
+    allSpecimensList: Specimen[],
+    isUnder14: boolean
   ): {
     nextUnlockedEasterEggs: string[];
     nextMilestone10SpeciesIds: string[];
@@ -374,42 +449,64 @@ export default function App() {
       };
     }
 
-    // 1. Pure live-lens time-of-day easter eggs (album uploads strictly excluded)
+    // 1. 한밤의 올빼미 (00:00~03:59 live-lens only, excluded for under14)
     const parsedHour = parseInt((liveObs.time || '').split(':')[0] || '', 10);
     const captureHour = !Number.isNaN(parsedHour) ? parsedHour : new Date().getHours();
 
-    if (captureHour >= 0 && captureHour < 4 && !unlockedEggs.includes('easter_midnight')) {
+    if (!isUnder14 && captureHour >= 0 && captureHour < 4 && !unlockedEggs.includes('easter_midnight')) {
       unlockedEggs.push('easter_midnight');
       newPopups.push({
-        emoji: '🌙',
+        emoji: '🦉',
         subtitle: '숨은 순간 발견 · 한밤(00~04시)',
-        title: '한밤의 생태 탐험가',
+        title: '한밤의 올빼미',
         description: '모두가 잠든 깊은 밤, 라이브 렌즈로 깨어 있는 자연을 만났어요!',
-      });
-    } else if (captureHour >= 4 && captureHour < 6 && !unlockedEggs.includes('easter_dawn')) {
-      unlockedEggs.push('easter_dawn');
-      newPopups.push({
-        emoji: '🌅',
-        subtitle: '숨은 순간 발견 · 새벽(04~06시)',
-        title: '새벽 첫빛의 목격자',
-        description: '동트기 전 고요한 새벽, 라이브 렌즈로 하루의 첫 생명을 포착했어요!',
       });
     }
 
-    // 2. Same species 10th live observation event (fires at most once per species)
-    const liveObsCount = (targetSpecimen.observations || []).filter(
-      (o) => o.isCapturedWithLens === true
-    ).length;
+    // 2. 단골손님: same species observed via live-lens on 10 distinct calendar dates (once per species)
+    const liveObsDates = new Set(
+      (targetSpecimen.observations || [])
+        .filter((o) => o.isCapturedWithLens === true)
+        .map((o) => (o.date || '').replace(/-/g, '.').trim())
+        .filter(Boolean)
+    );
     const speciesKey = (targetSpecimen.scientificName || targetSpecimen.koreanName || '').trim();
 
-    if (liveObsCount >= 10 && speciesKey && !milestone10.includes(speciesKey)) {
+    if (liveObsDates.size >= 10 && speciesKey && !milestone10.includes(speciesKey)) {
       milestone10.push(speciesKey);
       newPopups.push({
         emoji: '🌿',
-        subtitle: '같은 생물 10번째 라이브 기록',
-        title: `${targetSpecimen.koreanName} 단짝 탐험가`,
-        description: `${targetSpecimen.koreanName}을(를) 라이브 렌즈로 10번 만나며 진짜 단짝이 되었어요!`,
+        subtitle: '같은 생물 10일째 라이브 기록',
+        title: `${targetSpecimen.koreanName} 단골손님`,
+        description: `${targetSpecimen.koreanName}을(를) 열 번의 서로 다른 날에 만나며 진짜 단골이 되었어요!`,
       });
+    }
+
+    // 3. 다섯 갈래: 5 distinct normalized categories captured via live-lens on the same date
+    const obsDateNorm = (liveObs.date || '').replace(/-/g, '.').trim();
+    if (obsDateNorm && !unlockedEggs.includes('easter_five_branches')) {
+      const sameDayCats = new Set<string>();
+      sameDayCats.add(normalizeEasterCategory(targetSpecimen.category));
+      allSpecimensList.forEach((sp) => {
+        if (sp.isDeleted || sp.isPending || !sp.isCollected) return;
+        const hasLiveOnDate = (sp.observations || []).some(
+          (o) =>
+            o.isCapturedWithLens === true &&
+            (o.date || '').replace(/-/g, '.').trim() === obsDateNorm
+        );
+        if (hasLiveOnDate) {
+          sameDayCats.add(normalizeEasterCategory(sp.category));
+        }
+      });
+      if (sameDayCats.size >= 5) {
+        unlockedEggs.push('easter_five_branches');
+        newPopups.push({
+          emoji: '🌈',
+          subtitle: '하루 5분류 라이브 포착',
+          title: '다섯 갈래 탐험가',
+          description: '하루 만에 다섯 가지 다른 분류의 생물을 라이브 렌즈로 만났어요!',
+        });
+      }
     }
 
     return {
@@ -509,9 +606,21 @@ export default function App() {
     const nextTotalSlots = unlockedInviteeBonusNow
       ? slotSummary.totalFreeSlots + 1
       : slotSummary.totalFreeSlots;
-    const eggPreview = evaluateNonBadgeEasterEggs(newSpecimen, latestObs, userStats);
+    const eggPreview = evaluateNonBadgeEasterEggs(
+      newSpecimen,
+      latestObs,
+      userStats,
+      specimens,
+      isUnder14User
+    );
     setUserStats((prev) => {
-      const eggResult = evaluateNonBadgeEasterEggs(newSpecimen, latestObs, prev);
+      const eggResult = evaluateNonBadgeEasterEggs(
+        newSpecimen,
+        latestObs,
+        prev,
+        specimens,
+        isUnder14User
+      );
       return {
         ...prev,
         freeScans: !prev.isProUser ? Math.max(0, nextTotalSlots - nextCollectedTotal) : prev.freeScans,
@@ -756,9 +865,22 @@ export default function App() {
     setSpecimens((prev) => prev.map((s) => (s.id === specimenId ? updated : s)));
     setSelectedSpecimen((prev) => (prev?.id === specimenId ? updated : prev));
 
-    const eggPreview = evaluateNonBadgeEasterEggs(updated, nextObsItem, userStats);
+    const isUnder14Add = getUnder14DesignFlags(userAccount).under14;
+    const eggPreview = evaluateNonBadgeEasterEggs(
+      updated,
+      nextObsItem,
+      userStats,
+      specimens,
+      isUnder14Add
+    );
     setUserStats((statsPrev) => {
-      const eggResult = evaluateNonBadgeEasterEggs(updated, nextObsItem, statsPrev);
+      const eggResult = evaluateNonBadgeEasterEggs(
+        updated,
+        nextObsItem,
+        statsPrev,
+        specimens,
+        isUnder14Add
+      );
       return {
         ...statsPrev,
         unlockedEasterEggs: eggResult.nextUnlockedEasterEggs,
@@ -971,11 +1093,8 @@ export default function App() {
           collectedCount={collectedCount}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          onCustomSearchClick={
-            isReportSubTabActive ? () => setOpenReportSearchNonce((n) => n + 1) : undefined
-          }
           onOpenMyPage={() => setIsMyPageOpen(true)}
-          onOpenSubscriptionModal={() => setIsSubscriptionOpen(true)}
+          onOpenSubscriptionModal={() => openSubscriptionModal('general')}
           userStats={userStats}
         />
       )}
@@ -1000,7 +1119,8 @@ export default function App() {
               setUserStats((prev) => ({ ...prev, persona: newPersona }))
             }
             onOpenQuestModal={() => setIsQuestModalOpen(true)}
-            onOpenSubscriptionModal={() => setIsSubscriptionOpen(true)}
+            onOpenAttendance={() => setIsAttendanceModalOpen(true)}
+            onOpenSubscriptionModal={(ctx) => openSubscriptionModal(ctx || 'slot_limit')}
             onOpenInviteEvent={() => setIsInviteEventOpen(true)}
             userAccount={userAccount}
             onOpenLoginModal={() => setIsLoginOpen(true)}
@@ -1043,7 +1163,7 @@ export default function App() {
               setHasNewStickerNotice(false);
               setCurrentTab('archive');
             }}
-            onOpenPaywall={() => setIsSubscriptionOpen(true)}
+            onOpenPaywall={(ctx, pendingSp) => openSubscriptionModal(ctx || 'slot_limit', pendingSp || null)}
             onOpenInviteEvent={() => setIsInviteEventOpen(true)}
           />
         )}
@@ -1076,7 +1196,10 @@ export default function App() {
             isProUser={userStats.isProUser}
             onOpenPaywall={() => setIsSubscriptionOpen(true)}
             onOpenLoginModal={() => setIsLoginOpen(true)}
-            onOpenMyPage={() => setIsMyPageOpen(true)}
+            onOpenMyPage={() => openMyPageWithSubPage('main')}
+            onUpdateAccount={(updated) => setUserAccount((prev) => ({ ...prev, ...updated }))}
+            onOpenNotificationSettings={() => openMyPageWithSubPage('notifications')}
+            onOpenPrivacySettings={() => openMyPageWithSubPage('privacy')}
             openMapSettingsNonce={openMapSettingsNonce}
             onConsumeOpenMapSettings={() => setOpenMapSettingsNonce(0)}
             onShowToast={showToast}
@@ -1088,6 +1211,7 @@ export default function App() {
       {currentTab !== 'lens' && (
         <Navigation
           currentTab={currentTab}
+          userAccount={userAccount}
           onSelectTab={(tab) => {
             if (tab === 'archive') setHasNewStickerNotice(false);
             if (tab !== 'archive') setIsArchiveDetailOpen(false);
@@ -1113,7 +1237,7 @@ export default function App() {
           onDeleteSpecimen={handleDeleteSpecimen}
           onDeleteObservation={handleDeleteObservation}
           onOpenExportCard={handleOpenExportCard}
-          onOpenSubscriptionModal={() => setIsSubscriptionOpen(true)}
+          onOpenSubscriptionModal={(ctx) => openSubscriptionModal(ctx || 'general', selectedSpecimen)}
           onOpenLens={() => {
             setSelectedSpecimen(null);
             setCurrentTab('lens');
@@ -1124,9 +1248,14 @@ export default function App() {
       {/* My Page & Settings Modal */}
       {isMyPageOpen && (
         <MyPageModal
+          key={myPageInitialSubPage}
+          initialSubPage={myPageInitialSubPage}
           userStats={userStats}
           onUpdateStats={(newStats) => setUserStats((prev) => ({ ...prev, ...newStats }))}
-          onClose={() => setIsMyPageOpen(false)}
+          onClose={() => {
+            setIsMyPageOpen(false);
+            setMyPageInitialSubPage('main');
+          }}
           collectedCount={collectedCount}
           totalCount={totalCount}
           onShowToast={showToast}
@@ -1155,10 +1284,16 @@ export default function App() {
       {/* Dedicated Subscription & In-App Purchase Modal */}
       <SubscriptionModal
         isOpen={isSubscriptionOpen}
-        onClose={() => setIsSubscriptionOpen(false)}
+        onClose={() => {
+          setIsSubscriptionOpen(false);
+          setSubscriptionPendingSpecimen(null);
+        }}
         userStats={userStats}
         userAccount={userAccount}
         collectedCount={collectedCount}
+        collectedSpecimens={activeSpecimens.filter((s) => s.isCollected && !s.isPending)}
+        pendingSpecimen={subscriptionPendingSpecimen}
+        initialContext={subscriptionContext}
         onOpenInviteEvent={() => {
           setIsSubscriptionOpen(false);
           setIsInviteEventOpen(true);
@@ -1252,9 +1387,10 @@ export default function App() {
         specimens={specimens}
       />
 
-      {/* FLOW 1-5 STEP 5: 1일 차 방문 (리텐션 팝업) */}
+      {/* FLOW 1-5 STEP 5: 출석 리텐션 팝업 */}
       <AttendanceRetentionModal
         isOpen={isAttendanceModalOpen}
+        streakDays={userStats.streakDays}
         onClose={() => setIsAttendanceModalOpen(false)}
         onOpenLens={() => {
           setIsAttendanceModalOpen(false);
@@ -1294,8 +1430,8 @@ export default function App() {
       )}
       {/* Badge Unlock Celebration Modal */}
       {(() => {
-        const { under14, showShare } = getUnder14DesignFlags(userAccount);
-        const totalPolicy = under14 ? TOTAL_POLICY_BADGES_UNDER14 : TOTAL_POLICY_BADGES_ADULT;
+        const { showShare, totalBadgesCount } = getAppFeatureFlags(userAccount);
+        const totalPolicy = totalBadgesCount;
         const unlockedTotal = evaluateExplorerBadges(specimens, userStats, userAccount).filter(
           (b) => b.isUnlocked
         ).length;

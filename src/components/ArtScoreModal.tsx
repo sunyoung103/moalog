@@ -1,12 +1,13 @@
 import { KINGFISHER_PHOTO } from '../data/specimenImages';
 import React, { useState, useEffect, useMemo } from 'react';
 import { Specimen } from '../types';
-import { X, Sparkles, Trophy, Star, ChevronLeft, ChevronRight, Camera, Loader2, Scan, Zap, AlertTriangle, FileText, Check } from 'lucide-react';
+import { X, Sparkles, Trophy, Star, ChevronLeft, ChevronRight, Camera, Loader2, Scan, Zap, AlertTriangle, FileText, Check, RotateCcw } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import confetti from 'canvas-confetti';
 import { API_SOURCES } from '../utils/apiSources';
 import { resolveRepresentativeIndex } from '../utils/representativePhoto';
 import { computePhotoGrade } from '../utils/artScore';
+import { imageUrlToBase64 } from '../utils/imageQuality';
 
 interface ArtScoreModalProps {
   specimen: Specimen;
@@ -57,11 +58,11 @@ export const ArtScoreModal: React.FC<ArtScoreModalProps> = ({
           list.push({
             photoUrl: obs.photoUrl,
             label: idx === repIdx ? `대표 사진 (#${idx + 1})` : `관찰 사진 #${idx + 1}`,
-            date: obs.date || '2026.07.08',
-            location: obs.location || specimen.locationCoord?.name || '서울숲 생태공원',
+            date: obs.date || '',
+            location: obs.location || specimen.locationCoord?.name || '관찰 위치 미지정',
             memo: obs.memo,
             habitat: obs.detectedHabitatName || specimen.habitatType,
-            weather: obs.weather,
+            weather: obs.weather || '',
           });
         }
       });
@@ -73,11 +74,11 @@ export const ArtScoreModal: React.FC<ArtScoreModalProps> = ({
       list.push({
         photoUrl: fallbackUrl,
         label: '대표 도감 사진',
-        date: '2026.07.08',
-        location: specimen.locationCoord?.name || '서울숲 생태공원',
-        memo: '자연 서식지 생태 표본',
+        date: '',
+        location: specimen.locationCoord?.name || '관찰 위치 미지정',
+        memo: '',
         habitat: specimen.habitatType,
-        weather: '맑음',
+        weather: '',
       });
     }
 
@@ -90,6 +91,8 @@ export const ArtScoreModal: React.FC<ArtScoreModalProps> = ({
   // Vision AI cache map for photo indexes
   const [visionScoreMap, setVisionScoreMap] = useState<Record<number, ScoreBreakdown>>({});
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [scoreRetryTick, setScoreRetryTick] = useState(0);
 
   // Deterministic realistic baseline fallback
   const baselineScore: ScoreBreakdown = useMemo(() => {
@@ -172,85 +175,136 @@ export const ArtScoreModal: React.FC<ArtScoreModalProps> = ({
   // Fetch real Gemini Multimodal Vision API scoring for current photo
   useEffect(() => {
     let isMounted = true;
-    if (visionScoreMap[activePhotoIdx]) return;
+    if (visionScoreMap[activePhotoIdx]) {
+      setAnalysisError(null);
+      return;
+    }
 
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 25000);
     setIsAnalyzing(true);
-    fetch('/api/analyze-photo-art', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        photoUrl: currentPhoto.photoUrl,
-        koreanName: specimen.koreanName,
-        scientificName: specimen.scientificName,
-        category: specimen.category,
-        fieldNotes: currentPhoto.memo || '',
-        location: currentPhoto.location || '',
-        habitatType: currentPhoto.habitat || '',
-        weather: currentPhoto.weather || '',
-        date: currentPhoto.date || '',
-      }),
-    })
-      .then((res) => res.json())
-      .then((resData) => {
+    setAnalysisError(null);
+
+    (async () => {
+      try {
+        const encoded = await imageUrlToBase64(currentPhoto.photoUrl);
         if (!isMounted) return;
-        if (resData?.success && resData.data) {
-          const d = resData.data;
-          const matched = d.isSubjectMatched !== false && (d.targetMatchRate === undefined || d.targetMatchRate >= 50);
-          const scale = d.scale ?? (d.framing !== undefined ? Math.min(25, Math.round(d.framing * 1.25)) : (matched ? 20 : 9));
-          const gaze = d.gaze ?? (d.pose !== undefined ? Math.min(25, Math.round(d.pose * 1.25)) : (matched ? 20 : 9));
-          const background = d.background !== undefined ? (d.scale !== undefined ? d.background : Math.min(25, Math.round(d.background * 1.25))) : (matched ? 19 : 8);
-          const sharpness = d.sharpness !== undefined ? (d.scale !== undefined ? d.sharpness : Math.min(25, Math.round(d.sharpness * 1.25))) : (matched ? 20 : 9);
-          const sum4 = scale + gaze + background + sharpness;
-          const computedTotal = matched
-            ? (d.total ?? sum4)
-            : Math.min(d.total ?? sum4, 45);
-          setVisionScoreMap((prev) => ({
-            ...prev,
-            [activePhotoIdx]: {
-              isSubjectMatched: matched,
-              targetMatchRate: d.targetMatchRate ?? (matched ? (computedTotal >= 80 ? 95 : 78) : 30),
-              scale,
-              gaze,
-              background,
-              sharpness,
-              total: computedTotal,
-              grade: computePhotoGrade(computedTotal),
-              stars: matched ? (d.stars || (computedTotal >= 80 ? 4 : 3)) : 1,
-              badgeLabel: d.badgeLabel || (matched ? '생태 관찰 표본' : '⚠️ 피사체 불일치 (Subject Mismatch)'),
-              fieldNoteCorrelation: d.fieldNoteCorrelation || '필드 노트 기록과 사진의 서식 환경이 양호하게 부합합니다.',
-              feedbackTip: d.feedbackTip || (matched ? '피사체 정면 시선과 여백을 조화롭게 구성해 보세요.' : '목표 생물이 선명하게 포착되도록 초점을 맞추고 재촬영하세요.'),
-              fieldNoteTip: d.fieldNoteTip,
-              compositionAnalysis: d.compositionAnalysis || (matched ? '피사체의 시선 방향과 배경 처리가 균형을 이루고 있습니다.' : '목표 생물 형질이 확인되지 않아 생태 도감 등록 기준에 미달합니다.'),
-              oneLineReview: d.oneLineReview,
-              isVisionAI: !resData.isFallback,
-            },
-          }));
+
+        const res = await fetch('/api/analyze-photo-art', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            imageBase64: encoded?.base64,
+            mimeType: encoded?.mimeType || 'image/jpeg',
+            photoUrl: encoded?.base64 ? undefined : currentPhoto.photoUrl,
+            koreanName: specimen.koreanName,
+            scientificName: specimen.scientificName,
+            category: specimen.category,
+            fieldNotes: currentPhoto.memo || '',
+            location: currentPhoto.location || '',
+            habitatType: currentPhoto.habitat || '',
+            weather: currentPhoto.weather || '',
+            date: currentPhoto.date || '',
+          }),
+        });
+
+        const resData = await res.json().catch(() => null);
+        if (!isMounted) return;
+
+        if (!res.ok || !resData?.success || !resData?.data) {
+          setAnalysisError(resData?.error || '사진 정밀 심사에 일시적으로 연결하지 못했어요.');
+          return;
         }
-      })
-      .catch((err) => {
-        console.warn('Vision art scoring error:', err);
-      })
-      .finally(() => {
+
+        const d = resData.data;
+        const matched = d.isSubjectMatched !== false && (d.targetMatchRate === undefined || d.targetMatchRate >= 50);
+
+        const rawScale = Number(d.scale ?? d.framing);
+        const rawGaze = Number(d.gaze ?? d.pose);
+        const rawBg = Number(d.background);
+        const rawSharp = Number(d.sharpness);
+        const hasAll4 = [rawScale, rawGaze, rawBg, rawSharp].every((v) => Number.isFinite(v));
+        const rawSum = hasAll4 ? rawScale + rawGaze + rawBg + rawSharp : 0;
+        const apiTotal = Number.isFinite(Number(d.total)) ? Number(d.total) : undefined;
+        const is100Scale =
+          hasAll4 &&
+          (Math.max(rawScale, rawGaze, rawBg, rawSharp) > 25 ||
+            (apiTotal !== undefined && Math.abs(rawSum / 4 - apiTotal) < Math.abs(rawSum - apiTotal)));
+
+        const to25 = (val: number, fallbackVal: number) => {
+          if (!Number.isFinite(val)) return fallbackVal;
+          const scaled = is100Scale ? val / 4 : val;
+          return Math.min(25, Math.max(0, Math.round(scaled)));
+        };
+
+        const scale = to25(rawScale, matched ? 20 : 9);
+        const gaze = to25(rawGaze, matched ? 20 : 9);
+        const background = to25(rawBg, matched ? 19 : 8);
+        const sharpness = to25(rawSharp, matched ? 20 : 9);
+        const sum25 = scale + gaze + background + sharpness;
+        const computedTotal = matched
+          ? Math.min(100, Math.max(0, Math.round(apiTotal ?? sum25)))
+          : Math.min(Math.round(apiTotal ?? sum25), 45);
+
+        setVisionScoreMap((prev) => ({
+          ...prev,
+          [activePhotoIdx]: {
+            isSubjectMatched: matched,
+            targetMatchRate: d.targetMatchRate ?? (matched ? (computedTotal >= 80 ? 95 : 78) : 30),
+            scale,
+            gaze,
+            background,
+            sharpness,
+            total: computedTotal,
+            grade: computePhotoGrade(computedTotal),
+            stars: matched ? (d.stars || (computedTotal >= 80 ? 4 : 3)) : 1,
+            badgeLabel: d.badgeLabel || (matched ? '생태 관찰 표본' : '⚠️ 피사체 불일치 (Subject Mismatch)'),
+            fieldNoteCorrelation: d.fieldNoteCorrelation || '필드 노트 기록과 사진의 서식 환경이 부합합니다.',
+            feedbackTip: d.feedbackTip || (matched ? '피사체 정면 시선과 여백을 조화롭게 구성해 보세요.' : '목표 생물이 선명하게 포착되도록 초점을 맞추고 재촬영하세요.'),
+            fieldNoteTip: d.fieldNoteTip,
+            compositionAnalysis: d.compositionAnalysis || (matched ? '피사체의 시선 방향과 배경 처리가 균형을 이루고 있습니다.' : '목표 생물 형질이 확인되지 않아 생태 도감 등록 기준에 미달합니다.'),
+            oneLineReview: d.oneLineReview,
+            isVisionAI: !resData.isFallback,
+          },
+        }));
+      } catch (err) {
+        if (!isMounted) return;
+        if ((err as Error)?.name === 'AbortError') {
+          setAnalysisError('사진 분석 시간이 초과되었습니다. 다시 시도해 주세요.');
+        } else {
+          setAnalysisError('네트워크 상태를 확인한 뒤 다시 분석해 주세요.');
+        }
+      } finally {
+        window.clearTimeout(timer);
         if (isMounted) setIsAnalyzing(false);
-      });
+      }
+    })();
 
     return () => {
       isMounted = false;
+      window.clearTimeout(timer);
+      controller.abort();
     };
-  }, [activePhotoIdx, currentPhoto, specimen]);
+  }, [activePhotoIdx, currentPhoto, specimen, scoreRetryTick, visionScoreMap]);
 
   const scoreData = visionScoreMap[activePhotoIdx] || baselineScore;
 
-  // Trigger celebration confetti only on high legitimate score
+  // Trigger celebration confetti only on completed legitimate AI S/A score
   useEffect(() => {
-    if (scoreData.isSubjectMatched && (scoreData.grade === 'S' || scoreData.grade === 'A')) {
+    if (
+      !isAnalyzing &&
+      scoreData.isVisionAI &&
+      scoreData.isSubjectMatched &&
+      (scoreData.grade === 'S' || scoreData.grade === 'A')
+    ) {
       confetti({
         particleCount: 35,
         spread: 55,
         origin: { y: 0.45 },
       });
     }
-  }, [activePhotoIdx, scoreData.grade, scoreData.isSubjectMatched]);
+  }, [activePhotoIdx, isAnalyzing, scoreData.isVisionAI, scoreData.grade, scoreData.isSubjectMatched]);
 
   const handlePrevPhoto = () => {
     setActivePhotoIdx((prev) => (prev > 0 ? prev - 1 : photoList.length - 1));
@@ -295,7 +349,8 @@ export const ArtScoreModal: React.FC<ArtScoreModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-full text-stone-400 hover:text-white hover:bg-stone-800 transition-colors cursor-pointer"
+            aria-label="심사 창 닫기"
+            className="w-11 h-11 rounded-full text-stone-400 hover:text-white hover:bg-stone-800 flex items-center justify-center transition-colors cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
@@ -347,16 +402,18 @@ export const ArtScoreModal: React.FC<ArtScoreModalProps> = ({
               <button
                 type="button"
                 onClick={handlePrevPhoto}
-                className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/60 backdrop-blur-md text-white flex items-center justify-center hover:bg-black/80 transition-all active:scale-95 cursor-pointer"
+                aria-label="이전 사진"
+                className="absolute left-2 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/60 backdrop-blur-md text-white flex items-center justify-center hover:bg-black/80 transition-all active:scale-95 cursor-pointer"
               >
-                <ChevronLeft className="w-4 h-4" />
+                <ChevronLeft className="w-5 h-5" />
               </button>
               <button
                 type="button"
                 onClick={handleNextPhoto}
-                className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/60 backdrop-blur-md text-white flex items-center justify-center hover:bg-black/80 transition-all active:scale-95 cursor-pointer"
+                aria-label="다음 사진"
+                className="absolute right-2 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/60 backdrop-blur-md text-white flex items-center justify-center hover:bg-black/80 transition-all active:scale-95 cursor-pointer"
               >
-                <ChevronRight className="w-4 h-4" />
+                <ChevronRight className="w-5 h-5" />
               </button>
             </>
           )}
@@ -466,6 +523,27 @@ export const ArtScoreModal: React.FC<ArtScoreModalProps> = ({
           )}
 
           {/* Vision AI Deep Composition Analysis Box */}
+          {analysisError && !isAnalyzing && (
+            <div className="bg-amber-950/50 border border-amber-800/60 rounded-2xl p-3 flex items-center justify-between gap-2 text-xs text-amber-200">
+              <span className="leading-snug">{analysisError}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setVisionScoreMap((prev) => {
+                    const next = { ...prev };
+                    delete next[activePhotoIdx];
+                    return next;
+                  });
+                  setScoreRetryTick((n) => n + 1);
+                }}
+                className="shrink-0 h-9 px-3 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>다시 분석</span>
+              </button>
+            </div>
+          )}
+
           {scoreData.compositionAnalysis && (
             <div className="bg-stone-900/80 rounded-2xl p-3.5 border border-stone-800 space-y-1">
               <div className="flex items-center justify-between text-[11px] font-bold text-stone-300">
@@ -474,7 +552,7 @@ export const ArtScoreModal: React.FC<ArtScoreModalProps> = ({
                   생태 사진학 구도 분석
                 </span>
                 <span className="text-[10px] font-mono text-stone-500">
-                  {scoreData.isVisionAI ? '실시간 비전 심사' : '표준 분석'}
+                  {scoreData.isVisionAI ? 'Gemini 비전 정밀 심사' : '로컬 기준 추정치'}
                 </span>
               </div>
               <p className="text-xs text-stone-300 leading-relaxed">

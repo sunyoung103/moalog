@@ -5,12 +5,15 @@ import { getUnder14DesignFlags } from '../utils/levelPolicy';
 import { X, Send, Bot, Sparkles, HelpCircle, RotateCcw, AlertCircle } from 'lucide-react';
 import { motion } from 'motion/react';
 
+import { ProUpsellContext } from './SubscriptionModal';
+
 interface AiChatbotModalProps {
   specimen: Specimen;
   ecoDetail?: SpeciesEcologyDetail | null;
   userStats?: UserStats;
   userAccount?: UserAccount;
   onClose: () => void;
+  onOpenSubscriptionModal?: (context?: ProUpsellContext) => void;
 }
 
 interface ChatMessage {
@@ -55,6 +58,7 @@ export const AiChatbotModal: React.FC<AiChatbotModalProps> = ({
   userStats,
   userAccount,
   onClose,
+  onOpenSubscriptionModal,
 }) => {
   const { under14 } = getUnder14DesignFlags(userAccount);
   const dailyLimit = userStats?.isProUser ? 30 : 5;
@@ -207,11 +211,25 @@ export const AiChatbotModal: React.FC<AiChatbotModalProps> = ({
                   AI가 생성한 내용
                 </span>
               </div>
-              <p className="text-[10px] text-stone-500 truncate">
-                참고용 AI 생태 해설 · 오늘 남은 질문{' '}
-                <span className="font-bold text-stone-700 tabular-nums">
-                  {remainingCount} / {dailyLimit}
+              <p className="text-[10px] text-stone-500 truncate flex items-center gap-1.5">
+                <span>
+                  참고용 AI 생태 해설 · 오늘 남은 질문{' '}
+                  <span className="font-bold text-stone-700 tabular-nums">
+                    {remainingCount} / {dailyLimit}
+                  </span>
                 </span>
+                {!userStats?.isProUser && onOpenSubscriptionModal && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenSubscriptionModal('chatbot_limit');
+                    }}
+                    className="text-[10px] font-bold text-[#526b07] bg-[#f4fbdd] px-1.5 py-0.5 rounded-md border border-[#c4eb43]/80 cursor-pointer shrink-0"
+                  >
+                    PRO 30회
+                  </button>
+                )}
               </p>
             </div>
           </div>
@@ -338,9 +356,32 @@ export const AiChatbotModal: React.FC<AiChatbotModalProps> = ({
             {/* Bottom Chat Input Bar */}
             <div className="p-3 bg-white shrink-0">
               {remainingCount <= 0 ? (
-                <div className="text-center py-2 text-xs text-stone-500 font-medium">
-                  오늘 질문 횟수({dailyLimit}회)를 모두 사용했어요. 내일 다시 이용할 수 있어요.
-                </div>
+                !userStats?.isProUser && onOpenSubscriptionModal ? (
+                  <div className="rounded-2xl bg-[#f7fde8] border border-[#c4eb43] p-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-bold text-[#202320] break-keep">
+                        오늘 무료 질문 5회를 모두 썼어요
+                      </p>
+                      <p className="text-[11px] text-[#555c54] mt-0.5 break-keep">
+                        PRO에서는 하루 30회까지 바로 이어서 물어볼 수 있어요
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenSubscriptionModal('chatbot_limit');
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-black hover:bg-[#202320] text-white text-[12px] font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      30회 열기
+                    </button>
+                  </div>
+                ) : (
+                  <div className="text-center py-2 text-xs text-stone-500 font-medium">
+                    오늘 질문 횟수({dailyLimit}회)를 모두 사용했어요. 내일 다시 이용할 수 있어요.
+                  </div>
+                )
               ) : (
                 <form
                   onSubmit={(e) => {

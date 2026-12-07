@@ -14,15 +14,19 @@ import { NATURALIST_PERSONAS, SPECIES_ECOLOGY_ENCYCLOPEDIA } from '../data/hotsp
 import {
   evaluateExplorerBadges,
   EvaluatedBadge,
-  TOTAL_POLICY_BADGES_ADULT,
-  TOTAL_POLICY_BADGES_UNDER14,
 } from '../data/badges';
+import { getAppFeatureFlags } from '../utils/launchPolicy';
+import {
+  getTodaysQuests,
+  recordDailyQuestProgress,
+} from '../utils/dailyQuests';
+import { getFreeSlotSummary } from '../utils/referralEvent';
+import { ProUpsellContext } from './SubscriptionModal';
 import { PersonaBadgeIcon } from './PersonaBadgeIcon';
 import {
   getLevelFromXp,
   getRequiredXpForLevel,
   getTitleAdjectiveForLevel,
-  getUnder14DesignFlags,
   NEW_SPECIES_XP_REWARD,
 } from '../utils/levelPolicy';
 import { getExplorerTitleInfo } from '../utils/explorerTitles';
@@ -32,6 +36,25 @@ import {
   getSpeciesTaxonomyCategoryLabel,
 } from '../utils/speciesNameHelper';
 import { computePhotoGrade } from '../utils/artScore';
+
+const PERSONA_CHART_COLORS: Record<string, string> = {
+  general: '#6d8911',
+  plants: '#6B9F0A',
+  botanist: '#6B9F0A',
+  insects: '#d4941c',
+  entomologist: '#d4941c',
+  birds: '#4a88c7',
+  birder: '#4a88c7',
+  mammals: '#b8622a',
+  mammalogist: '#b8622a',
+  herptiles: '#00a388',
+  herpetologist: '#00a388',
+  fishes: '#1e6ef4',
+  ichthyologist: '#1e6ef4',
+  invertebrates: '#e8896a',
+  fungi: '#7a5646',
+  mycologist: '#7a5646',
+};
 
 interface ReportViewProps {
   specimens: Specimen[];
@@ -46,6 +69,8 @@ interface ReportViewProps {
   onOpenLens: () => void;
   onOpenHotspots: () => void;
   onOpenQuestModal: () => void;
+  onOpenAttendance?: () => void;
+  onOpenSubscriptionModal?: (context?: ProUpsellContext) => void;
   onOpenReportShare?: () => void;
 }
 
@@ -115,7 +140,11 @@ const CategoryDonutChart: React.FC<{
 };
 
 function getSpecimenScore(sp: Specimen): number {
-  const obsMeta = sp.observations?.[0]?.analysisMetadata;
+  const firstObs = sp.observations?.[0];
+  if (typeof firstObs?.photoScore === 'number' && firstObs.photoScore > 0) {
+    return Math.round(firstObs.photoScore);
+  }
+  const obsMeta = firstObs?.analysisMetadata;
   if (obsMeta?.imageClarityScore) return Math.round(obsMeta.imageClarityScore);
   if (typeof sp.confidence === 'number' && sp.confidence > 0) return Math.round(sp.confidence);
   return 85;
@@ -150,6 +179,8 @@ export const ReportView: React.FC<ReportViewProps> = ({
   onSelectSpecimen,
   onOpenLens,
   onOpenQuestModal,
+  onOpenAttendance,
+  onOpenSubscriptionModal,
   onOpenReportShare,
 }) => {
   const [isPersonaModalOpen, setIsPersonaModalOpen] = useState(false);
@@ -159,6 +190,8 @@ export const ReportView: React.FC<ReportViewProps> = ({
   const [selectedKeywordTag, setSelectedKeywordTag] = useState<string | null>(null);
   const [isReportSearchOpen, setIsReportSearchOpen] = useState(false);
   const [reportSearchText, setReportSearchText] = useState('');
+  const [isDailyQuestsExpanded, setIsDailyQuestsExpanded] = useState(true);
+  const [questRevision, setQuestRevision] = useState(0);
   const [localToast, setLocalToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -168,6 +201,12 @@ export const ReportView: React.FC<ReportViewProps> = ({
       setIsReportSearchOpen(true);
     }
   }, [openSearchNonce]);
+
+  useEffect(() => {
+    const onQuestsUpdated = () => setQuestRevision((n) => n + 1);
+    window.addEventListener('moalog_quests_updated', onQuestsUpdated);
+    return () => window.removeEventListener('moalog_quests_updated', onQuestsUpdated);
+  }, []);
 
   const triggerToast = (msg: string) => {
     setLocalToast(msg);
@@ -213,8 +252,7 @@ export const ReportView: React.FC<ReportViewProps> = ({
     () => evaluateExplorerBadges(specimens, userStats, userAccount),
     [specimens, userStats, userAccount]
   );
-  const { under14, showShare } = getUnder14DesignFlags(userAccount);
-  const totalPolicyBadges = under14 ? TOTAL_POLICY_BADGES_UNDER14 : TOTAL_POLICY_BADGES_ADULT;
+  const { showShare, totalBadgesCount: totalPolicyBadges } = getAppFeatureFlags(userAccount);
   const unlockedBadgesList = ALL_BADGES.filter((b) => b.isUnlocked);
   const unlockedBadgesCount = unlockedBadgesList.length;
 
@@ -238,42 +276,29 @@ export const ReportView: React.FC<ReportViewProps> = ({
   );
   const nextTierXp = nextTierLevel ? getRequiredXpForLevel(nextTierLevel) : exp;
   const levelBarPct = nextTierLevel
-    ? Math.min(100, Math.max(6, ((exp - currentTierBaseXp) / Math.max(1, nextTierXp - currentTierBaseXp)) * 100))
+    ? exp > 0
+      ? Math.min(100, Math.max(4, ((exp - currentTierBaseXp) / Math.max(1, nextTierXp - currentTierBaseXp)) * 100))
+      : 0
     : 100;
   const nextTierTitle = nextTierLevel ? getTitleAdjectiveForLevel(nextTierLevel) : null;
 
-  const dailyQuests = [
-    {
-      id: 'q1',
-      title: '오늘의 첫 포착',
-      caption: `1종 기록 · ${Math.min(1, collectedList.length)}/1`,
-      reward: '+10 XP',
-      done: collectedList.length > 0,
-      onAction: onOpenLens,
-      actionLabel: '포착하기',
-    },
-    {
-      id: 'q2',
-      title: '도감 3종 컬렉션',
-      caption: `서로 다른 생물 · ${Math.min(3, collectedList.length)}/3종`,
-      reward: '+10 XP',
-      done: collectedList.length >= 3,
-      onAction: onSwitchToCollection || onOpenLens,
-      actionLabel: '도감 보기',
-    },
-    {
-      id: 'q3',
-      title: '연속 탐험 챌린지',
-      caption: `이틀 연속 기록 · ${Math.min(2, streakDays)}/2일`,
-      reward: '+10 XP',
-      done: streakDays >= 2,
-      onAction: onOpenLens,
-      actionLabel: '기록하기',
-    },
-  ];
-  const dailyDoneCount = dailyQuests.filter((q) => q.done).length;
+  const slotSummary = getFreeSlotSummary(userStats, collectedCount);
+  useEffect(() => {
+    const res = recordDailyQuestProgress('report_check', 1, userStats, userAccount, slotSummary.isFull);
+    if (res.xpGained > 0 && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('moalog_xp_earned', { detail: { xp: res.xpGained } }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const dailyQuests = useMemo(() => {
+    void questRevision;
+    return getTodaysQuests(userStats, userAccount, slotSummary.isFull);
+  }, [questRevision, userStats, userAccount, slotSummary.isFull]);
+  const dailyDoneCount = dailyQuests.filter((q) => q.completed).length;
 
   const activePersonaKey = userStats.persona || 'general';
+  const personaAccentColor = PERSONA_CHART_COLORS[activePersonaKey] || '#6d8911';
 
   // Recent 6-Month Real Observation Counts
   const now = new Date();
@@ -399,7 +424,7 @@ export const ReportView: React.FC<ReportViewProps> = ({
     return Object.values(tagCountMap).sort((a, b) => b.count - a.count);
   }, [collectedList]);
 
-  const trimmedReportQuery = (reportSearchText || '').trim();
+  const trimmedReportQuery = (searchQuery || reportSearchText || '').trim();
   const reportSearchResults = useMemo(() => {
     const q = trimmedReportQuery.toLowerCase();
     if (!q) {
@@ -769,48 +794,171 @@ export const ReportView: React.FC<ReportViewProps> = ({
       )}
 
       {/* ========================================================
+          0. INLINE REPORT SEARCH RESULTS (D-08 / D-08b)
+          ======================================================== */}
+      {trimmedReportQuery.length > 0 && (
+        <section className="bg-white rounded-[20px] p-4 space-y-4">
+          {totalReportSearchHits === 0 ? (
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-[13px] text-[#626961] font-medium truncate">
+                &lsquo;{trimmedReportQuery}&rsquo;와 일치하는 기록이 없어요
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setReportSearchText('');
+                  onClearSearch?.();
+                }}
+                className="min-h-[36px] px-3 rounded-xl bg-[#f4f5f4] hover:bg-[#e6e9e5] text-[12px] font-bold text-[#202320] shrink-0 cursor-pointer"
+              >
+                검색어 지우기
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[13px] font-bold text-[#202320] tabular-nums">
+                  검색 결과 {totalReportSearchHits}건
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReportSearchText('');
+                    onClearSearch?.();
+                  }}
+                  className="text-[12px] font-semibold text-[#8c948a] hover:text-[#202320] cursor-pointer"
+                >
+                  검색어 지우기
+                </button>
+              </div>
+
+              {reportSearchResults.matchedSpecimens.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold text-[#8c948a] tabular-nums">
+                    포착한 생물 · {reportSearchResults.matchedSpecimens.length}종
+                  </p>
+                  <div className="space-y-1.5">
+                    {reportSearchResults.matchedSpecimens.slice(0, 4).map((sp) => (
+                      <button
+                        key={sp.id}
+                        type="button"
+                        onClick={() => onSelectSpecimen(sp)}
+                        className="w-full min-h-[48px] px-3 py-2 rounded-xl bg-[#f4f5f4] hover:bg-[#e6e9e5] flex items-center justify-between gap-2 text-left cursor-pointer"
+                      >
+                        <span className="text-[13px] font-bold text-[#202320] truncate">
+                          {getSpeciesPrimaryName(sp, userStats?.language)}
+                        </span>
+                        <ChevronRight className="w-4 h-4 text-[#8c948a] shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {reportSearchResults.matchedKeywords.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold text-[#8c948a] tabular-nums">
+                    관련 탐험 키워드 · {reportSearchResults.matchedKeywords.length}개
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {reportSearchResults.matchedKeywords.slice(0, 6).map((kw) => (
+                      <button
+                        key={kw.tag}
+                        type="button"
+                        onClick={() => setSelectedKeywordTag(kw.tag)}
+                        className="min-h-[36px] px-3 py-1 rounded-xl bg-[#f4f5f4] hover:bg-[#e6e9e5] text-[12px] font-bold text-[#202320] cursor-pointer"
+                      >
+                        #{kw.tag}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {reportSearchResults.matchedBadges.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold text-[#8c948a] tabular-nums">
+                    관련 뱃지 · {reportSearchResults.matchedBadges.length}개
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {reportSearchResults.matchedBadges.slice(0, 4).map((b) => (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => setSelectedBadgeModal(b)}
+                        className="min-h-[36px] px-3 py-1 rounded-xl bg-[#f4f5f4] hover:bg-[#e6e9e5] text-[12px] font-bold text-[#202320] cursor-pointer flex items-center gap-1.5"
+                      >
+                        <span className={b.isUnlocked ? '' : 'grayscale opacity-40'}>{b.icon}</span>
+                        <span>{b.title}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ========================================================
           1. EXPLORER LEVEL & ECOLOGICAL KPI SUMMARY (D-01)
           ======================================================== */}
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-[22px] font-bold tracking-tight text-[#202320] truncate">
-            {titleInfo.activeTitle}
-          </h2>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setIsReportSearchOpen(true)}
-              className="w-10 h-10 rounded-full bg-white border border-[#e6e9e5] hover:border-[#cfd4ce] flex items-center justify-center text-[#626961] hover:text-[#202320] transition-colors cursor-pointer"
-              aria-label="리포트 검색"
-              title="리포트 검색"
-            >
-              <Search className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsPersonaModalOpen(true)}
-              className="inline-flex items-center gap-0.5 text-xs font-semibold text-[#626961] hover:text-[#202320] bg-[#f4f5f4] hover:bg-[#e6e9e5] px-3 py-2 rounded-lg transition-colors cursor-pointer shrink-0 min-h-[40px] whitespace-nowrap"
-            >
-              <span>유형 변경</span>
-              <ChevronRight className="w-3.5 h-3.5 text-[#8c948a]" />
-            </button>
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="text-[22px] font-bold tracking-tight text-[#202320] truncate">
+              {titleInfo.activeTitle}
+            </h2>
+            {onOpenSubscriptionModal && (
+              <button
+                type="button"
+                onClick={() => onOpenSubscriptionModal('general')}
+                className={`px-2 py-0.5 rounded-full text-[11px] font-bold shrink-0 cursor-pointer ${
+                  userStats.isProUser
+                    ? 'bg-[#c4eb43] text-[#202320]'
+                    : 'bg-[#f4f5f4] text-[#626961] hover:text-[#202320]'
+                }`}
+              >
+                {userStats.isProUser ? 'Pro' : 'Upgrade'}
+              </button>
+            )}
           </div>
+          <button
+            type="button"
+            onClick={() => setIsPersonaModalOpen(true)}
+            className="inline-flex items-center gap-0.5 text-xs font-semibold text-[#626961] hover:text-[#202320] bg-[#f4f5f4] hover:bg-[#e6e9e5] px-3 py-2 rounded-lg transition-colors cursor-pointer shrink-0 min-h-[44px] whitespace-nowrap"
+          >
+            <span>유형 변경</span>
+            <ChevronRight className="w-3.5 h-3.5 text-[#8c948a]" />
+          </button>
         </div>
 
-        {/* Focused Level & XP Card (no redundant species goal gauge) */}
-        <button
-          type="button"
+        {/* Focused Level & XP Card */}
+        <div
+          role="button"
+          tabIndex={0}
           onClick={onOpenQuestModal}
-          className="w-full text-left bg-white rounded-[20px] border border-[#e6e9e5] p-4 space-y-2.5 cursor-pointer hover:border-[#d2d7d1] transition-colors"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') onOpenQuestModal();
+          }}
+          className="w-full text-left bg-white rounded-[20px] p-4 space-y-2.5 cursor-pointer hover:bg-[#fcfdfc] transition-colors"
           title="클릭하여 레벨 및 전체 뱃지 보기"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-[18px] font-bold text-[#202320] tabular-nums">
               Lv.{currentLevel}
             </span>
-            <span className="text-xs font-semibold text-[#626961] tabular-nums">
-              탐험 경험치 · 연속 {streakDays}일
-            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenAttendance?.();
+              }}
+              className="min-h-[36px] px-2.5 py-1 rounded-full bg-[#f4f5f4] hover:bg-[#e6e9e5] text-xs font-semibold text-[#202320] tabular-nums inline-flex items-center gap-1 cursor-pointer"
+            >
+              <span>🔥 연속 출석 {streakDays}일째</span>
+              <ChevronRight className="w-3.5 h-3.5 text-[#8c948a]" />
+            </button>
           </div>
 
           <div
@@ -836,7 +984,7 @@ export const ReportView: React.FC<ReportViewProps> = ({
               {nextTierTitle ? `다음 단계 ${nextTierTitle} · Lv.${nextTierLevel}` : '최고 단계 · 에코마스터'}
             </span>
           </div>
-        </button>
+        </div>
 
         {/* Core Ecological Summary Metrics Strip */}
         <div className="bg-white rounded-[20px] border border-[#e6e9e5] grid grid-cols-3 divide-x divide-[#e6e9e5] py-3 text-center">
@@ -879,14 +1027,27 @@ export const ReportView: React.FC<ReportViewProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* Monthly Records Bar Chart */}
         <section className="space-y-3">
-          <div>
-            <h3 className="text-[18px] font-bold text-[#202320]">월별 기록</h3>
-            <p className="text-xs text-[#626961] mt-0.5 tabular-nums">
-              {currentMonth}월 {currentMonthCount}회 · 지난달 대비 {monthDiffText}
-            </p>
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-[18px] font-bold text-[#202320]">월별 기록</h3>
+              <p className="text-xs text-[#626961] mt-0.5 tabular-nums">
+                {currentMonth}월 {currentMonthCount}회 · 지난달 대비 {monthDiffText}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const cur = recent6MonthsSlots[recent6MonthsSlots.length - 1];
+                if (cur) setSelectedMonthSlot({ ymKey: cur.ymKey, y: cur.y, m: cur.m });
+              }}
+              className="min-h-[44px] text-xs font-semibold text-[#626961] hover:text-[#202320] flex items-center gap-0.5 cursor-pointer whitespace-nowrap"
+            >
+              <span>월간 리포트</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
           </div>
 
-          <div className="bg-white rounded-[20px] border border-[#e6e9e5] px-4 pt-5 pb-4">
+          <div className="bg-white rounded-[20px] px-4 pt-5 pb-4">
             <div className="h-36 flex items-end justify-between gap-2.5">
               {recent6MonthsData.map((item) => {
                 const heightPct = item.count > 0 ? Math.max(14, Math.round((item.count / maxMonthCount) * 100)) : 6;
@@ -910,13 +1071,15 @@ export const ReportView: React.FC<ReportViewProps> = ({
                         initial={{ height: 0 }}
                         animate={{ height: `${heightPct}%` }}
                         transition={{ duration: 0.45, ease: 'easeOut' }}
-                        className={`w-full rounded-t-xl transition-colors ${
-                          item.count === 0
-                            ? 'bg-[#f4f5f4] group-hover:bg-[#e6e9e5]'
-                            : item.isCurrent
-                            ? 'bg-[#6a95d1] group-hover:bg-[#5782c0]'
-                            : 'bg-[#dce7f7] group-hover:bg-[#c5d7f2]'
-                        }`}
+                        style={{
+                          backgroundColor:
+                            item.count === 0
+                              ? '#f4f5f4'
+                              : item.isCurrent
+                              ? personaAccentColor
+                              : `${personaAccentColor}4D`,
+                        }}
+                        className="w-full rounded-t-xl transition-opacity group-hover:opacity-85"
                       />
                     </div>
                     <span
@@ -933,66 +1096,66 @@ export const ReportView: React.FC<ReportViewProps> = ({
           </div>
         </section>
 
-        {/* Biodiversity Donut + Clean Active Legend */}
-        <section className="space-y-3">
-          <div>
-            <h3 className="text-[18px] font-bold text-[#202320]">분류 비중</h3>
-            <p className="text-xs text-[#626961] mt-0.5 tabular-nums">
-              {activeCategoryCount > 0
-                ? `${activeCategoryCount}개 분류 · 총 ${collectedList.length}종`
-                : '첫 포착 시 분류 비중이 열려요'}
-            </p>
-          </div>
-
-          <div className="bg-white rounded-[20px] border border-[#e6e9e5] p-5 space-y-3.5">
-            <div className="flex items-center gap-5">
-              <CategoryDonutChart
-                slices={biodiversitySlices}
-                centerValue={`${collectedList.length}종`}
-                centerLabel="관찰 종"
-              />
-
-              <div className="flex-1 space-y-2 min-w-0">
-                {(() => {
-                  const activeSlices = [...biodiversitySlices]
-                    .filter((s) => s.count > 0)
-                    .sort((a, b) => b.count - a.count);
-                  const displayList = activeSlices.length > 0 ? activeSlices : biodiversitySlices.slice(0, 4);
-                  return displayList.map((cat) => {
-                    const pct =
-                      collectedList.length > 0
-                        ? Math.round((cat.count / collectedList.length) * 100)
-                        : 0;
-                    return (
-                      <div key={cat.id} className="flex items-center justify-between text-[12px]">
-                        <span className="flex items-center gap-2 text-[#202320] font-medium truncate">
-                          <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{ backgroundColor: cat.color }}
-                          />
-                          <span className="truncate">{cat.name}</span>
-                        </span>
-                        <span className="font-semibold text-[#626961] tabular-nums shrink-0 ml-2">
-                          {cat.count}종{pct > 0 ? ` · ${pct}%` : ''}
-                        </span>
-                      </div>
-                    );
-                  });
-                })()}
-              </div>
+        {/* Biodiversity Donut + Clean Active Legend (Hidden when 0 collected, D-03) */}
+        {collectedList.length > 0 && (
+          <section className="space-y-3">
+            <div>
+              <h3 className="text-[18px] font-bold text-[#202320]">분류 비중</h3>
+              <p className="text-xs text-[#626961] mt-0.5 tabular-nums">
+                {activeCategoryCount}개 분류 · 총 {collectedList.length}종
+              </p>
             </div>
 
-            {(() => {
-              const missingCats = biodiversitySlices.filter((s) => s.count === 0).map((s) => s.name);
-              if (missingCats.length === 0 || activeCategoryCount === 0) return null;
-              return (
-                <p className="text-[11px] text-[#8c948a] pt-2.5 border-t border-[#f0f1f0] truncate">
-                  아직 만나지 않은 분류: {missingCats.join(' · ')}
-                </p>
-              );
-            })()}
-          </div>
-        </section>
+            <div className="bg-white rounded-[20px] p-5 space-y-3.5">
+              <div className="flex items-center gap-5">
+                <CategoryDonutChart
+                  slices={biodiversitySlices}
+                  centerValue={`${collectedList.length}종`}
+                  centerLabel="관찰 종"
+                />
+
+                <div className="flex-1 space-y-2 min-w-0">
+                  {(() => {
+                    const activeSlices = [...biodiversitySlices]
+                      .filter((s) => s.count > 0)
+                      .sort((a, b) => b.count - a.count);
+                    const displayList = activeSlices.length > 0 ? activeSlices : biodiversitySlices.slice(0, 4);
+                    return displayList.map((cat) => {
+                      const pct =
+                        collectedList.length > 0
+                          ? Math.round((cat.count / collectedList.length) * 100)
+                          : 0;
+                      return (
+                        <div key={cat.id} className="flex items-center justify-between text-[12px]">
+                          <span className="flex items-center gap-2 text-[#202320] font-medium truncate">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: cat.color }}
+                            />
+                            <span className="truncate">{cat.name}</span>
+                          </span>
+                          <span className="font-semibold text-[#626961] tabular-nums shrink-0 ml-2">
+                            {cat.count}종{pct > 0 ? ` · ${pct}%` : ''}
+                          </span>
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              </div>
+
+              {(() => {
+                const missingCats = biodiversitySlices.filter((s) => s.count === 0).map((s) => s.name);
+                if (missingCats.length === 0 || activeCategoryCount === 0) return null;
+                return (
+                  <p className="text-[11px] text-[#8c948a] pt-2.5 border-t border-[#f0f1f0] truncate">
+                    아직 만나지 않은 분류: {missingCats.join(' · ')}
+                  </p>
+                );
+              })()}
+            </div>
+          </section>
+        )}
       </div>
 
       {/* ========================================================
@@ -1023,137 +1186,124 @@ export const ReportView: React.FC<ReportViewProps> = ({
       )}
 
       {/* ========================================================
-          4. RECENT UNLOCKED & NEXT BADGES + TODAY'S QUESTS
+          4. RECENT UNLOCKED BADGES (Hidden when 0 collected, binary status) + TODAY'S QUESTS
           ======================================================== */}
+      {collectedList.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-[18px] font-bold text-[#202320]">최근 얻은 뱃지</h3>
+              <p className="text-xs text-[#626961] mt-0.5 tabular-nums">
+                {unlockedBadgesCount} / {totalPolicyBadges}개 획득
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenQuestModal}
+              className="min-h-[44px] text-xs font-semibold text-[#626961] hover:text-[#202320] flex items-center gap-0.5 cursor-pointer whitespace-nowrap"
+            >
+              <span>전체 보기</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5">
+            {(() => {
+              const lockedBadges = ALL_BADGES.filter((b) => !b.isUnlocked);
+              const previewList = [
+                ...unlockedBadgesList.slice(0, 2),
+                ...lockedBadges,
+                ...unlockedBadgesList.slice(2),
+              ].slice(0, 3);
+              return previewList.map((badge) => (
+                <button
+                  key={badge.id}
+                  type="button"
+                  onClick={() => setSelectedBadgeModal(badge)}
+                  className="min-w-0 bg-white rounded-[20px] p-3 flex flex-col items-center text-center gap-1.5 hover:bg-[#fcfdfc] transition-colors cursor-pointer"
+                >
+                  <div
+                    className={`w-12 h-12 rounded-2xl flex items-center justify-center text-2xl shrink-0 ${
+                      badge.isUnlocked
+                        ? 'bg-[#f4fbdd]'
+                        : 'bg-[#f4f5f4]'
+                    }`}
+                  >
+                    <span className={badge.isUnlocked ? '' : 'grayscale opacity-40'}>{badge.icon}</span>
+                  </div>
+                  <span className="text-xs font-bold text-[#202320] truncate w-full mt-0.5">
+                    {badge.title}
+                  </span>
+                  <span
+                    className={`text-[11px] font-semibold tabular-nums whitespace-nowrap ${
+                      badge.isUnlocked ? 'text-[#6d8911]' : 'text-[#8c948a]'
+                    }`}
+                  >
+                    {badge.isUnlocked ? getTierBadgeLabel(badge.tier) : '미획득'}
+                  </span>
+                </button>
+              ));
+            })()}
+          </div>
+        </section>
+      )}
+
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-[18px] font-bold text-[#202320]">탐사 뱃지</h3>
-            <p className="text-xs text-[#626961] mt-0.5 tabular-nums">
-              {unlockedBadgesCount} / {totalPolicyBadges}개 획득
-            </p>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-baseline gap-2">
+            <h3 className="text-[18px] font-bold text-[#202320]">오늘의 퀘스트</h3>
+            <span className="text-xs font-medium text-[#626961] tabular-nums">
+              {dailyDoneCount} / {dailyQuests.length} 달성
+            </span>
           </div>
           <button
             type="button"
-            onClick={onOpenQuestModal}
-            className="min-h-[36px] text-xs font-semibold text-[#626961] hover:text-[#202320] flex items-center gap-0.5 cursor-pointer whitespace-nowrap"
+            onClick={() => setIsDailyQuestsExpanded((v) => !v)}
+            className="min-h-[44px] px-2 text-xs font-semibold text-[#626961] hover:text-[#202320] cursor-pointer"
           >
-            <span>전체 보기</span>
-            <ChevronRight className="w-3.5 h-3.5" />
+            {isDailyQuestsExpanded ? '접기' : '펼치기'}
           </button>
         </div>
 
-        <div className="grid grid-cols-3 gap-2.5">
-          {(() => {
-            const nextCandidates = ALL_BADGES.filter((b) => !b.isUnlocked).sort(
-              (a, b) => b.progressPct - a.progressPct || a.targetProgress - b.targetProgress
-            );
-            const previewList = [
-              ...unlockedBadgesList.slice(0, 2),
-              ...nextCandidates,
-              ...unlockedBadgesList.slice(2),
-            ].slice(0, 3);
-            return previewList.map((badge) => (
-              <button
-                key={badge.id}
-                type="button"
-                onClick={() => setSelectedBadgeModal(badge)}
-                className="min-w-0 bg-white rounded-[20px] border border-[#e6e9e5] p-3 flex flex-col items-center text-center gap-1.5 hover:border-[#202320] transition-colors cursor-pointer"
-              >
-                <div
-                  className={`w-12 h-12 rounded-2xl flex items-center justify-center text-2xl border shrink-0 ${
-                    badge.isUnlocked
-                      ? 'bg-[#f4fbdd] border-[#c4eb43]'
-                      : 'bg-[#f4f5f4] border-[#e6e9e5]'
-                  }`}
-                >
-                  <span className={badge.isUnlocked ? '' : 'grayscale opacity-45'}>{badge.icon}</span>
-                </div>
-                <span className="text-xs font-bold text-[#202320] truncate w-full mt-0.5">
-                  {badge.title}
-                </span>
-                {badge.isUnlocked ? (
-                  <span className="text-[11px] font-semibold text-[#6d8911] tabular-nums whitespace-nowrap">
-                    {getTierBadgeLabel(badge.tier)}
-                  </span>
-                ) : (
-                  <div className="w-full space-y-1 pt-0.5">
-                    <div className="w-full h-1 bg-[#f4f5f4] rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-[#8c948a] rounded-full"
-                        style={{ width: `${Math.max(6, badge.progressPct)}%` }}
-                      />
-                    </div>
-                    <span className="block text-[10px] font-medium text-[#8c948a] tabular-nums whitespace-nowrap">
-                      {badge.currentProgress}/{badge.targetProgress}
-                      {badge.progressUnit}
-                    </span>
-                  </div>
-                )}
-              </button>
-            ));
-          })()}
-        </div>
-      </section>
-
-      <section className="space-y-3">
-        <div className="flex items-baseline justify-between gap-2">
-          <h3 className="text-[18px] font-bold text-[#202320]">오늘의 탐험 퀘스트</h3>
-          <span className="text-xs font-medium text-[#626961] tabular-nums">
-            {dailyDoneCount} / 3 달성
-          </span>
-        </div>
-
-        <div className="bg-white rounded-[20px] border border-[#e6e9e5] divide-y divide-[#f0f1f0] overflow-hidden">
-          {dailyQuests.map((q) =>
-            q.done ? (
+        {isDailyQuestsExpanded && (
+          <div className="bg-white rounded-[20px] divide-y divide-[#f0f1f0] overflow-hidden">
+            {dailyQuests.map((q) => (
               <div
                 key={q.id}
                 className="px-4 py-3.5 flex items-center justify-between gap-3"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-6 h-6 rounded-full bg-[#202320] text-[#c4eb43] flex items-center justify-center shrink-0">
-                    <Check className="w-3.5 h-3.5 stroke-[2.75]" />
-                  </span>
-                  <div className="min-w-0">
-                    <span className="text-[14px] font-semibold text-[#8c948a] block truncate">
-                      {q.title}
+                  {q.completed ? (
+                    <span className="w-6 h-6 rounded-full bg-[#202320] text-[#c4eb43] flex items-center justify-center shrink-0">
+                      <Check className="w-3.5 h-3.5 stroke-[2.75]" />
                     </span>
-                    <span className="text-[11px] text-[#a5aca4] block truncate tabular-nums">
-                      {q.caption}
-                    </span>
-                  </div>
-                </div>
-                <span className="text-xs font-bold text-[#6d8911] shrink-0 tabular-nums whitespace-nowrap">
-                  {q.reward} 완료
-                </span>
-              </div>
-            ) : (
-              <button
-                key={q.id}
-                type="button"
-                onClick={q.onAction}
-                className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#fafbfa] transition-colors cursor-pointer min-h-[56px]"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-6 h-6 rounded-full border-2 border-dashed border-[#d2d7d1] shrink-0" />
+                  ) : (
+                    <span className="w-6 h-6 rounded-full border-2 border-dashed border-[#d2d7d1] shrink-0" />
+                  )}
                   <div className="min-w-0">
-                    <span className="text-[14px] font-bold text-[#202320] block truncate">
+                    <span
+                      className={`text-[14px] block truncate ${
+                        q.completed ? 'font-semibold text-[#8c948a]' : 'font-bold text-[#202320]'
+                      }`}
+                    >
                       {q.title}
                     </span>
                     <span className="text-[11px] text-[#8c948a] block truncate tabular-nums">
-                      {q.caption}
+                      {q.desc}
                     </span>
                   </div>
                 </div>
-                <span className="text-xs font-bold text-[#202320] flex items-center gap-1 shrink-0 tabular-nums whitespace-nowrap">
-                  <span>{q.reward}</span>
-                  <ChevronRight className="w-3.5 h-3.5 text-[#8c948a]" />
+                <span
+                  className={`text-xs font-bold shrink-0 tabular-nums whitespace-nowrap ${
+                    q.completed ? 'text-[#6d8911]' : 'text-[#202320]'
+                  }`}
+                >
+                  {q.completed ? '완료' : `+${q.xpReward} XP`}
                 </span>
-              </button>
-            )
-          )}
-        </div>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* ================= BADGE DETAIL MODAL (47) ================= */}
@@ -1192,28 +1342,11 @@ export const ReportView: React.FC<ReportViewProps> = ({
                 <div className="flex-1 min-w-0 space-y-2 pt-0.5">
                   <p className="text-xs font-semibold text-[#626961] tabular-nums">
                     {getTierBadgeLabel(selectedBadgeModal.tier)} · +{selectedBadgeModal.xpReward} XP ·{' '}
-                    {selectedBadgeModal.isUnlocked ? '획득 완료' : '도전 중'}
+                    {selectedBadgeModal.isUnlocked ? '획득' : '미획득'}
                   </p>
                   <p className="text-[13px] text-[#202320] font-medium leading-snug">
                     {selectedBadgeModal.desc}
                   </p>
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[11px] font-semibold tabular-nums">
-                      <span className="text-[#626961]">진행도</span>
-                      <span className="text-[#202320]">
-                        {selectedBadgeModal.currentProgress} / {selectedBadgeModal.targetProgress}
-                        {selectedBadgeModal.progressUnit}
-                      </span>
-                    </div>
-                    <div className="w-full h-1.5 bg-[#f4f5f4] rounded-full overflow-hidden">
-                      <div
-                        className={`h-full rounded-full ${
-                          selectedBadgeModal.isUnlocked ? 'bg-[#c4eb43]' : 'bg-[#202320]'
-                        }`}
-                        style={{ width: `${Math.max(4, selectedBadgeModal.progressPct)}%` }}
-                      />
-                    </div>
-                  </div>
                 </div>
               </div>
 

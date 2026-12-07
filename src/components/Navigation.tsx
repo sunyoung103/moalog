@@ -1,12 +1,15 @@
 import React from 'react';
 import { BookOpen, Camera, Map } from 'lucide-react';
 import { motion } from 'motion/react';
+import { UserAccount } from '../types';
+import { getUnder14DesignFlags } from '../utils/levelPolicy';
 
 interface NavigationProps {
   currentTab: 'archive' | 'lens' | 'map';
   onSelectTab: (tab: 'archive' | 'lens' | 'map') => void;
   hasNewStickerNotice?: boolean;
   pendingCount?: number;
+  userAccount?: UserAccount;
 }
 
 export const Navigation: React.FC<NavigationProps> = ({
@@ -14,7 +17,9 @@ export const Navigation: React.FC<NavigationProps> = ({
   onSelectTab,
   hasNewStickerNotice,
   pendingCount = 0,
+  userAccount,
 }) => {
+  const { under14 } = getUnder14DesignFlags(userAccount);
   return (
     <nav
       id="global-bottom-navigation"
@@ -72,7 +77,7 @@ export const Navigation: React.FC<NavigationProps> = ({
             strokeWidth={currentTab === 'map' ? 2.2 : 1.75}
           />
           <span className="text-[11px] font-semibold tracking-tight leading-none whitespace-nowrap">
-            탐험 맵
+            {under14 ? '내 지도' : '탐험 맵'}
           </span>
         </button>
       </div>

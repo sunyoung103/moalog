@@ -115,6 +115,12 @@ export interface Observation {
   focusAfMode?: 'Auto Multi-AF' | 'Spot Tap-AF' | 'Macro Focus' | 'Center Eye-AF';
   isCapturedWithLens?: boolean; // True if captured via real-time Lens (camera), false if imported from album
   photoScore?: number;
+  photoScoreDetails?: {
+    scale: number;
+    gaze: number;
+    background: number;
+    sharpness: number;
+  };
   photoGrade?: 'S' | 'A' | 'B' | 'C' | 'D' | 'F';
   aiOneLineReview?: string;
   identificationMeta?: {
@@ -248,7 +254,13 @@ export interface UserStats {
   captureBadgeAlertsEnabled?: boolean;
   saveCapturedPhotosToDevice?: boolean;
   badgeHistoryPublic?: boolean;
+  captureRecordsPublic?: boolean;
   hideFromRanking?: boolean;
+  profileBio?: string;
+  masterAlertsEnabled?: boolean;
+  marketingAlertsEnabled?: boolean;
+  marketingConsentUpdatedAt?: string;
+  liveActivityAlertsEnabled?: boolean;
   mapSettings?: {
     defaultVisibility?: 'public' | 'nearby' | 'private';
     hideExactLocation?: boolean;

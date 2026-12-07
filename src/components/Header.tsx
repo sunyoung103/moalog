@@ -37,7 +37,8 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Left: Clean Moalog wordmark */}
         <h1
           id="header-main-title"
-          className="text-[22px] font-bold tracking-tight text-[#202320] whitespace-nowrap shrink-0 leading-none"
+          translate="no"
+          className="notranslate text-[22px] font-bold tracking-tight text-[#202320] whitespace-nowrap shrink-0 leading-none"
         >
           Moalog
         </h1>
@@ -49,34 +50,34 @@ export const Header: React.FC<HeaderProps> = ({
               id="btn-header-upgrade"
               type="button"
               onClick={onOpenSubscriptionModal}
-              className="h-10 px-3.5 rounded-full bg-white hover:bg-[#f4fbdd] border border-[#c4eb43] text-[#202320] text-[13px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              title="이용권 업그레이드"
+              className="h-10 px-3.5 rounded-full bg-[#f6fde7] hover:bg-[#eaf6c3] border border-[#c4eb43] text-[#202320] text-[13px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-2xs"
+              title="모아로그 PRO 이용권"
             >
               <svg
-                width="14"
-                height="14"
+                width="13"
+                height="13"
                 viewBox="0 0 24 24"
                 fill="none"
                 aria-hidden="true"
-                className="text-[#202320] shrink-0"
+                className="text-[#6d8911] shrink-0"
               >
                 <path
                   d="M12 2L14.2 9.8L22 12L14.2 14.2L12 22L9.8 14.2L2 12L9.8 9.8L12 2Z"
                   fill="currentColor"
                 />
               </svg>
-              <span>Upgrade</span>
+              <span translate="no" className="notranslate">PRO</span>
             </button>
           ) : (
             <button
               id="btn-header-pro-badge"
               type="button"
               onClick={onOpenSubscriptionModal}
-              className="h-10 px-3.5 rounded-full bg-black text-[#c4eb43] text-[12px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="h-10 px-3.5 rounded-full bg-white hover:bg-[#f4fbdd] border border-[#c4eb43] text-[#202320] text-[12px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               title="PRO 이용 중"
             >
-              <Crown className="w-3.5 h-3.5 fill-current" />
-              <span>PRO</span>
+              <Crown className="w-3.5 h-3.5 text-[#6d8911] fill-[#c4eb43]" />
+              <span translate="no" className="notranslate">PRO</span>
             </button>
           )}
 
