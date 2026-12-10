@@ -196,13 +196,13 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
       setDeviceNotifPermission(result);
       if (result === 'granted') {
         onUpdateStats({ masterAlertsEnabled: true });
-        onShowToast('기기 알림이 켜졌습니다.');
+        onShowToast('기기 알림이 허용되어 전체 알림이 켜졌습니다.');
       } else {
-        onShowToast('기기 권한이 차단되어 있어 앱 내 알림만 사용합니다.');
+        onShowToast('기기 알림 권한이 거부되어 알림이 꺼진 상태로 유지됩니다.');
       }
     } catch {
       setDeviceNotifPermission('denied');
-      onShowToast('브라우저 설정을 열 수 없어 앱 내 알림으로 유지됩니다.');
+      onShowToast('알림 권한 요청 중 오류가 발생했습니다.');
     }
   };
 
@@ -369,10 +369,12 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
               <div className="py-3 space-y-4 flex-1 overflow-y-auto scrollbar-none">
                 {/* System language auto-detect & Preview card */}
                 <div className="p-4 rounded-2xl bg-[#f4fbdd] border border-[#dce8b0] space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-[13px] font-bold text-[#202320]">앱 전체 · 도감 자동 번역</p>
-                      <p className="text-[11px] text-[#626961] mt-0.5">선택한 언어로 앱 메뉴와 생물 정보가 자동 번역됩니다</p>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-bold text-[#202320]">앱 전체 · 생물 정보 자동 번역</p>
+                      <p className="text-[11px] text-[#626961] mt-0.5 leading-relaxed">
+                        메뉴, 생물 이름, AI 설명에 적용돼요 · 현지 서식종과 보호종 기준은 관찰 위치를 따릅니다
+                      </p>
                     </div>
                     <button
                       type="button"
@@ -382,20 +384,24 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                         onUpdateStats({ language: matched as any });
                         onShowToast(`시스템 언어(${SUPPORTED_LANGUAGES.find(l => l.code === matched)?.label})가 적용되었습니다.`);
                       }}
-                      className="h-8 px-3 rounded-xl bg-[#202320] text-white text-[11px] font-bold cursor-pointer"
+                      className="h-8 px-3 rounded-xl bg-[#202320] text-white text-[11px] font-bold shrink-0 cursor-pointer"
                     >
                       시스템 언어 감지
                     </button>
                   </div>
-                  <div className="p-3 rounded-xl bg-white border border-[#dce8b0] flex items-center justify-between text-xs">
-                    <span className="font-semibold text-[#626961]">미리보기 (서양민들레)</span>
-                    <span className="font-bold text-[#202320]">
+                  <div className="p-3 rounded-xl bg-white border border-[#dce8b0] flex items-center justify-between gap-3 text-xs">
+                    <div className="min-w-0">
+                      <span className="font-semibold text-[#626961] block">표기 미리보기</span>
+                      <span className="text-[11px] italic text-[#8c948a]">기준 학명 · Taraxacum officinale</span>
+                    </div>
+                    <span className="font-bold text-[#202320] text-right truncate">
                       {(() => {
                         const curLang = userStats.language || 'ko';
                         const sample = { koreanName: '서양민들레', scientificName: 'Taraxacum officinale', englishName: 'Common Dandelion' };
                         return formatSpeciesDisplayName(sample, {
                           language: curLang,
                           showEnglishNameWithLocal: userStats.showEnglishNameWithLocal !== false,
+                          taxonomyDisplayMode: userStats.taxonomyDisplayMode,
                         });
                       })()}
                     </span>
@@ -434,25 +440,45 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                   })}
                 </div>
 
-                {(userStats.language || 'ko') !== 'en' && (
-                  <div className="bg-white rounded-2xl p-4 border border-[#e6e9e5] flex items-center justify-between gap-3">
+                <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f4f5f4]">
+                  {(userStats.language || 'ko') !== 'en' && (
+                    <div className="p-4 flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-[15px] font-semibold text-[#202320]">영문명 함께 보기</p>
+                        <p className="text-[12px] text-[#626961] mt-0.5">
+                          종명 옆에 영문 통칭을 함께 표시해요
+                        </p>
+                      </div>
+                      {renderToggle(
+                        userStats.showEnglishNameWithLocal !== false,
+                        () => {
+                          const currentVal = userStats.showEnglishNameWithLocal !== false;
+                          onUpdateStats({ showEnglishNameWithLocal: !currentVal });
+                          onShowToast(!currentVal ? '영문명 함께 보기가 켜졌습니다' : '영문명 함께 보기가 꺼졌습니다');
+                        },
+                        '영문명 함께 보기'
+                      )}
+                    </div>
+                  )}
+
+                  <div className="p-4 flex items-center justify-between gap-3">
                     <div>
-                      <p className="text-[15px] font-semibold text-[#202320]">영문명 함께 보기</p>
+                      <p className="text-[15px] font-semibold text-[#202320]">학명 우선 표시</p>
                       <p className="text-[12px] text-[#626961] mt-0.5">
-                        종명 옆에 영문 통칭을 함께 표시해요
+                        전 세계 공통 라틴 학명을 도감 제목으로 먼저 보여줘요
                       </p>
                     </div>
                     {renderToggle(
-                      userStats.showEnglishNameWithLocal !== false,
+                      userStats.taxonomyDisplayMode === 'scientific_first',
                       () => {
-                        const currentVal = userStats.showEnglishNameWithLocal !== false;
-                        onUpdateStats({ showEnglishNameWithLocal: !currentVal });
-                        onShowToast(!currentVal ? '영문명 함께 보기가 켜졌습니다' : '영문명 함께 보기가 꺼졌습니다');
+                        const nextMode = userStats.taxonomyDisplayMode === 'scientific_first' ? 'common_first' : 'scientific_first';
+                        onUpdateStats({ taxonomyDisplayMode: nextMode });
+                        onShowToast(nextMode === 'scientific_first' ? '학명 우선 표시로 전환되었어요' : '통칭명 우선 표시로 전환되었어요');
                       },
-                      '영문명 함께 보기'
+                      '학명 우선 표시'
                     )}
                   </div>
-                )}
+                </div>
               </div>
             </motion.div>
           ) : isAccountSubPageOpen ? (
@@ -516,36 +542,7 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                       <CheckCircle2 className="w-3.5 h-3.5" /> 정상 연동 중
                     </span>
                   </div>
-                </div>
-
-                <div className="space-y-3 pt-2">
-                  <div className="bg-white rounded-2xl p-4 border border-[#e6e9e5] space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[13px] font-bold text-[#202320]">추가 계정 연동</span>
-                      <span className="text-[11px] text-[#8c948a]">소셜 및 이메일 계정 통합</span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onShowToast?.('Google 계정이 추가로 연동되었습니다.');
-                        }}
-                        className="h-10 px-3 rounded-xl bg-[#f4f5f4] hover:bg-[#eaeedb] text-[12px] font-bold text-[#202320] flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <span>🌐 Google 연동</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onShowToast?.('Apple ID가 추가로 연동되었습니다.');
-                        }}
-                        className="h-10 px-3 rounded-xl bg-[#f4f5f4] hover:bg-[#eaeedb] text-[12px] font-bold text-[#202320] flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <span>🍎 Apple 연동</span>
-                      </button>
-                    </div>
-                  </div>
-
+                </div>                <div className="space-y-3 pt-2">
                   {onLogout && (
                     <button
                       type="button"
@@ -1366,6 +1363,7 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                       <span className="text-[15px] font-semibold text-[#202320]">언어</span>
                       <span className="text-[13px] text-[#626961] flex items-center gap-1 whitespace-nowrap">
                         {SUPPORTED_LANGUAGES.find((l) => l.code === (userStats.language || 'ko'))?.nativeLabel || '한국어'}
+                        {userStats.taxonomyDisplayMode === 'scientific_first' ? ' · 학명 우선' : ''}
                         <ChevronRight className="w-4 h-4 text-[#8c948a]" />
                       </span>
                     </button>
@@ -1419,6 +1417,8 @@ export const MyPageModal: React.FC<MyPageModalProps> = ({
                         '진동 피드백'
                       )}
                     </div>
+
+
 
                     {!isUnder14 && (
                       <button

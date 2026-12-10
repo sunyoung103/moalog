@@ -1,10 +1,24 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Specimen, SpeciesEcologyDetail, UserStats, UserAccount } from '../types';
 import { SPECIES_ECOLOGY_ENCYCLOPEDIA } from '../data/hotspots';
 import { getUnder14DesignFlags } from '../utils/levelPolicy';
-import { X, Send, Bot, Sparkles, HelpCircle, RotateCcw, AlertCircle } from 'lucide-react';
-import { motion } from 'motion/react';
-
+import { getSpeciesPrimaryName } from '../utils/speciesNameHelper';
+import {
+  ChevronLeft,
+  ChevronRight,
+  GraduationCap,
+  Volume2,
+  Apple,
+  MapPin,
+  Search,
+  ArrowUp,
+  BookOpen,
+  ExternalLink,
+  Leaf,
+  Sparkles,
+  Check,
+} from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
 import { ProUpsellContext } from './SubscriptionModal';
 
 interface AiChatbotModalProps {
@@ -12,44 +26,117 @@ interface AiChatbotModalProps {
   ecoDetail?: SpeciesEcologyDetail | null;
   userStats?: UserStats;
   userAccount?: UserAccount;
+  gbifUsageKey?: number;
+  inatTaxonId?: number;
   onClose: () => void;
+  onOpenEncyclopedia?: () => void;
   onOpenSubscriptionModal?: (context?: ProUpsellContext) => void;
+  onUpdateStats?: (patch: Partial<UserStats>) => void;
+  onUpdateAccount?: (patch: Partial<UserAccount>) => void;
+  onAskedQuestion?: () => void;
+}
+
+interface DoctorSourceItem {
+  id: string;
+  type: 'encyclopedia' | 'external';
+  title: string;
+  subtitle: string;
+  url?: string;
 }
 
 interface ChatMessage {
   id: string;
   sender: 'ai' | 'user';
+  headline?: string;
   text: string;
-  timestamp: string;
-  isError?: boolean;
-  retryQuery?: string;
+  followUps?: string[];
+  sources?: DoctorSourceItem[];
+  questionPrompt?: string;
+  reported?: boolean;
 }
 
-const DAILY_CHAT_STORAGE_KEY = 'moalog_ai_chat_daily_quota';
+type ActiveSheet =
+  | { type: 'paywall' }
+  | { type: 'guardian' }
+  | { type: 'aiDisabled' }
+  | { type: 'u14Notice' }
+  | { type: 'sources'; sources: DoctorSourceItem[] }
+  | { type: 'report'; message: ChatMessage }
+  | null;
 
-function getTodayDateKey(): string {
-  return new Date().toISOString().slice(0, 10);
-}
+const U14_NOTICE_STORAGE_KEY = 'moalog_drmoa_u14_notice_seen';
 
-function readDailyUsedCount(): number {
-  try {
-    const raw = localStorage.getItem(DAILY_CHAT_STORAGE_KEY);
-    if (!raw) return 0;
-    const parsed = JSON.parse(raw);
-    if (parsed?.date === getTodayDateKey() && typeof parsed.count === 'number') {
-      return Math.max(0, parsed.count);
+const REPORT_REASONS = [
+  '사실과 달라요',
+  '위험한 내용이에요',
+  '부적절한 표현이 있어요',
+  '기타',
+] as const;
+
+function formatCapturePillLabel(specimen: Specimen, speciesName: string): string {
+  const obsList = Array.isArray(specimen.observations) ? specimen.observations : [];
+  const validDate = obsList.find((obs) => obs?.date && obs.date.trim().length > 0)?.date?.trim();
+
+  if (specimen.isCollected && validDate) {
+    const match = validDate.match(/(?:\d{4}[.\-/]\s*)?(\d{1,2})[.\-/]\s*(\d{1,2})/);
+    if (match) {
+      const month = Number(match[1]);
+      const day = Number(match[2]);
+      if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        return `${speciesName} · ${month}월 ${day}일 포착`;
+      }
     }
-  } catch {}
-  return 0;
+    return `${speciesName} · ${validDate} 포착`;
+  }
+
+  return specimen.scientificName
+    ? `${speciesName} · ${specimen.scientificName}`
+    : speciesName;
 }
 
-function writeDailyUsedCount(count: number): void {
-  try {
-    localStorage.setItem(
-      DAILY_CHAT_STORAGE_KEY,
-      JSON.stringify({ date: getTodayDateKey(), count: Math.max(0, count) })
-    );
-  } catch {}
+function buildStarterCards(specimen: Specimen): Array<{
+  id: string;
+  label: string;
+  query: string;
+  iconBg: string;
+  kind: 'trait' | 'diet' | 'habitat' | 'compare';
+}> {
+  const cat = specimen.category;
+
+  const traitCard =
+    cat === 'birds'
+      ? { label: '왜 그렇게\n울음소리를 내요?', query: '왜 그렇게 울음소리를 내나요?' }
+      : cat === 'plants'
+      ? { label: '꽃과 잎은\n언제 잘 보여요?', query: '꽃과 잎이 가장 잘 보이는 시기와 특징은 무엇인가요?' }
+      : cat === 'fungi'
+      ? { label: '만지거나 먹어도\n안전한가요?', query: '야생에서 만지거나 먹어도 안전한가요?' }
+      : cat === 'insects' || cat === 'amphibians'
+      ? { label: '어떤 소리와\n행동을 보이나요?', query: '대표적인 소리와 행동 특징이 궁금해요.' }
+      : { label: '가장 눈에 띄는\n행동 특징은 뭐예요?', query: '가장 눈에 띄는 행동과 생태 특징은 무엇인가요?' };
+
+  const dietCard =
+    cat === 'plants'
+      ? { label: '계절마다 어떻게\n자라고 변해요?', query: '계절마다 어떻게 자라고 변하나요?' }
+      : cat === 'fungi'
+      ? { label: '숲에서 어떤\n양분을 먹고 살아요?', query: '어디에서 양분을 얻고 어떤 역할을 하나요?' }
+      : { label: '계절마다 주로\n뭘 먹고 살아요?', query: '계절에 따라 주로 무엇을 먹나요?' };
+
+  const habitatCard = {
+    label: '어디에 가면\n또 볼 수 있어요?',
+    query: '어디에 가면 또 관찰할 수 있을까요?',
+  };
+
+  const compareCard =
+    cat === 'birds' || cat === 'mammals' || cat === 'insects'
+      ? { label: '암컷과 수컷,\n비슷한 종 구별법은?', query: '암컷과 수컷이나 비슷한 종과 어떻게 구별하나요?' }
+      : { label: '닮은 다른 종과\n어떻게 구별해요?', query: '비슷하게 생긴 다른 종과 어떻게 구별하나요?' };
+
+  return [
+    { id: 'trait', ...traitCard, iconBg: 'bg-[#efeafd]', kind: 'trait' },
+    { id: 'diet', ...dietCard, iconBg: 'bg-[#fbece6]', kind: 'diet' },
+    { id: 'habitat', ...habitatCard, iconBg: 'bg-[#e6f6ec]', kind: 'habitat' },
+    { id: 'compare', ...compareCard, iconBg: 'bg-[#e8f0fc]', kind: 'compare' },
+  ];
 }
 
 export const AiChatbotModal: React.FC<AiChatbotModalProps> = ({
@@ -57,68 +144,181 @@ export const AiChatbotModal: React.FC<AiChatbotModalProps> = ({
   ecoDetail: propEcoDetail,
   userStats,
   userAccount,
+  gbifUsageKey,
+  inatTaxonId,
   onClose,
+  onOpenEncyclopedia,
   onOpenSubscriptionModal,
+  onUpdateStats,
+  onUpdateAccount,
+  onAskedQuestion,
 }) => {
   const { under14 } = getUnder14DesignFlags(userAccount);
-  const dailyLimit = userStats?.isProUser ? 30 : 5;
-  const [dailyUsed, setDailyUsed] = useState<number>(() => readDailyUsedCount());
-  const remainingCount = Math.max(0, dailyLimit - dailyUsed);
+  const hasGuardianConsent = Boolean(userAccount?.guardianConsent);
+  const isAiEnabled = userStats?.aiAssistantEnabled !== false;
+  const isProUser = Boolean(userStats?.isProUser);
+
+  const speciesName = getSpeciesPrimaryName(specimen, userStats?.language) || specimen.koreanName;
+  const currentPhoto =
+    specimen.observations?.[0]?.photoUrl || specimen.originalImage || specimen.stickerImage || '';
 
   const staticEcoDetail = SPECIES_ECOLOGY_ENCYCLOPEDIA.find(
     (e) => e.koreanName === specimen.koreanName
   );
   const ecoDetail = propEcoDetail || staticEcoDetail;
 
-  const initialGreeting = `${specimen.koreanName}, 무엇이 궁금한가요?`;
-
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'msg-welcome',
-      sender: 'ai',
-      text: initialGreeting,
-      timestamp: '지금',
-    },
-  ]);
-
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
-  const [isTyping, setIsTyping] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
   const [failedQuery, setFailedQuery] = useState<string | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const [selectedReportReason, setSelectedReportReason] = useState<string>(REPORT_REASONS[0]);
+  const [isSubmittingReport, setIsSubmittingReport] = useState(false);
+  const [localToast, setLocalToast] = useState<string | null>(null);
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [activeSheet, setActiveSheet] = useState<ActiveSheet>(() => {
+    if (under14 && !hasGuardianConsent) {
+      return { type: 'guardian' };
+    }
+    if (!isAiEnabled) {
+      return { type: 'aiDisabled' };
+    }
+    if (under14 && hasGuardianConsent) {
+      try {
+        if (localStorage.getItem(U14_NOTICE_STORAGE_KEY) !== 'true') {
+          return { type: 'u14Notice' };
+        }
+      } catch {
+        return { type: 'u14Notice' };
+      }
+    }
+    return null;
+  });
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = (msg: string) => {
+    setLocalToast(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setLocalToast(null);
+      toastTimerRef.current = null;
+    }, 2400);
   };
 
   useEffect(() => {
-    scrollToBottom();
-  }, [messages, isTyping, failedQuery]);
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
-  const questionChips = [
-    `${specimen.category === 'birds' ? '이 새' : specimen.category === 'plants' ? '이 식물' : specimen.category === 'fungi' ? '이 버섯' : '이 생물'} 특징 알려줘`,
-    '관찰 및 촬영 팁은?',
-    '탐사 에티켓 & 안전 주의점은?',
-    '먹이나 영양 습성은?',
-    '주요 서식처 환경은?',
-    '비슷한 종과 구분법은?',
-  ];
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, isLoading, failedQuery]);
 
-  // §0-3: Never send photos, GPS/location, nickname, or under-14 requests to Gemini.
-  const requestSpeciesChat = async (query: string) => {
-    setIsTyping(true);
+  const realSources = useMemo<DoctorSourceItem[]>(() => {
+    const items: DoctorSourceItem[] = [
+      {
+        id: 'moalog-encyclopedia',
+        type: 'encyclopedia',
+        title: '모아로그 백과',
+        subtitle: `${speciesName} 백과 보기`,
+      },
+    ];
+
+    if (gbifUsageKey) {
+      items.push({
+        id: 'gbif',
+        type: 'external',
+        title: 'GBIF 생물다양성정보',
+        subtitle: '누리집에서 열기',
+        url: `https://www.gbif.org/species/${gbifUsageKey}`,
+      });
+    } else if (inatTaxonId) {
+      items.push({
+        id: 'inat',
+        type: 'external',
+        title: 'iNaturalist 종 정보',
+        subtitle: '누리집에서 열기',
+        url: `https://www.inaturalist.org/taxa/${inatTaxonId}`,
+      });
+    } else if (specimen.wikiUrl && /^https?:\/\//i.test(specimen.wikiUrl)) {
+      items.push({
+        id: 'wiki',
+        type: 'external',
+        title: '위키백과',
+        subtitle: '누리집에서 열기',
+        url: specimen.wikiUrl,
+      });
+    } else if (specimen.koreanName) {
+      items.push({
+        id: 'nibr',
+        type: 'external',
+        title: '국립생물자원관',
+        subtitle: '누리집에서 열기',
+        url: `https://species.nibr.go.kr/home/mainHome.do?searchKeyword=${encodeURIComponent(
+          specimen.koreanName
+        )}`,
+      });
+    }
+
+    return items;
+  }, [speciesName, gbifUsageKey, inatTaxonId, specimen.wikiUrl, specimen.koreanName]);
+
+  const starterCards = useMemo(() => buildStarterCards(specimen), [specimen]);
+  const capturePillLabel = useMemo(
+    () => formatCapturePillLabel(specimen, speciesName),
+    [specimen, speciesName]
+  );
+
+  // Sync gate check before sending any question
+  const checkPreSendGate = (): boolean => {
+    if (under14 && !hasGuardianConsent) {
+      setActiveSheet({ type: 'guardian' });
+      return false;
+    }
+    if (!isAiEnabled) {
+      setActiveSheet({ type: 'aiDisabled' });
+      return false;
+    }
+    if (under14 && hasGuardianConsent) {
+      try {
+        if (localStorage.getItem(U14_NOTICE_STORAGE_KEY) !== 'true') {
+          setActiveSheet({ type: 'u14Notice' });
+          return false;
+        }
+      } catch {
+        setActiveSheet({ type: 'u14Notice' });
+        return false;
+      }
+    }
+    if (!isProUser) {
+      setActiveSheet({ type: 'paywall' });
+      return false;
+    }
+    return true;
+  };
+
+  // §0-3: Never send photos, GPS/location, or personal user info to Gemini.
+  const requestDoctorAnswer = async (query: string, baseMessages: ChatMessage[]) => {
+    setIsLoading(true);
     setFailedQuery(null);
 
     try {
-      const historyPayload = messages
-        .filter((m) => !m.isError && m.id !== 'msg-welcome')
+      const historyPayload = baseMessages
         .slice(-6)
-        .map((m) => ({ sender: m.sender, text: m.text }));
+        .map((m) => ({
+          sender: m.sender,
+          text: m.sender === 'ai' && m.headline ? `${m.headline} - ${m.text}` : m.text,
+        }));
 
       const res = await fetch('/api/species-chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           isUnder14: under14,
+          hasGuardianConsent,
           koreanName: specimen.koreanName,
           scientificName: specimen.scientificName,
           englishName: specimen.englishName || ecoDetail?.englishName || '',
@@ -130,288 +330,758 @@ export const AiChatbotModal: React.FC<AiChatbotModalProps> = ({
           keyIdentification: ecoDetail?.keyIdentification || '',
           tags: ecoDetail?.tags || specimen.traitChips || [],
           status: ecoDetail?.status || '',
+          language: userStats?.language || 'ko',
           question: query,
           history: historyPayload,
         }),
       });
 
       const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.success || typeof data?.answer !== 'string' || !data.answer.trim()) {
-        throw new Error(data?.error || '응답 실패');
+      const answerBody =
+        typeof data?.body === 'string' && data.body.trim()
+          ? data.body.trim()
+          : typeof data?.answer === 'string'
+          ? data.answer.trim()
+          : '';
+
+      if (!res.ok || !data?.success || !answerBody) {
+        throw new Error(data?.error || '답변 생성 실패');
       }
 
-      const nextUsed = dailyUsed + 1;
-      setDailyUsed(nextUsed);
-      writeDailyUsedCount(nextUsed);
+      const headline =
+        typeof data?.headline === 'string' && data.headline.trim()
+          ? data.headline.trim()
+          : `${speciesName} 생태 안내`;
+
+      const followUps = Array.isArray(data?.followUps)
+        ? data.followUps
+            .filter((q: unknown) => typeof q === 'string' && q.trim().length > 0)
+            .map((q: string) => q.trim())
+            .slice(0, 2)
+        : [];
 
       const aiMsg: ChatMessage = {
         id: `ai-${Date.now()}`,
         sender: 'ai',
-        text: data.answer.trim(),
-        timestamp: '방금',
+        headline,
+        text: answerBody,
+        followUps,
+        sources: realSources,
+        questionPrompt: query,
       };
+
       setMessages((prev) => [...prev, aiMsg]);
+      onAskedQuestion?.();
     } catch {
-      // C-19d: Failed API responses do NOT decrement daily quota; show retry option.
       setFailedQuery(query);
     } finally {
-      setIsTyping(false);
+      setIsLoading(false);
     }
   };
 
-  const handleSendMessage = (textToSend?: string) => {
-    if (under14 || isTyping || remainingCount <= 0) return;
-    const query = (textToSend || inputText).trim();
+  const handleSend = (overrideText?: string) => {
+    if (isLoading) return;
+    const query = (overrideText ?? inputText).trim();
     if (!query) return;
+
+    if (!checkPreSendGate()) return;
 
     const userMsg: ChatMessage = {
       id: `user-${Date.now()}`,
       sender: 'user',
       text: query,
-      timestamp: '지금',
     };
 
-    setMessages((prev) => [...prev, userMsg]);
-    setInputText('');
-    void requestSpeciesChat(query);
+    const nextMessages = [...messages, userMsg];
+    setMessages(nextMessages);
+    if (!overrideText) {
+      setInputText('');
+    }
+    void requestDoctorAnswer(query, messages);
   };
 
   const handleRetry = () => {
-    if (!failedQuery || isTyping || remainingCount <= 0) return;
-    void requestSpeciesChat(failedQuery);
+    if (!failedQuery || isLoading) return;
+    if (!checkPreSendGate()) return;
+    void requestDoctorAnswer(failedQuery, messages);
   };
+
+  const handleSubmitReport = async (targetMsg: ChatMessage) => {
+    if (isSubmittingReport) return;
+    setIsSubmittingReport(true);
+    try {
+      const res = await fetch('/api/doctor/report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reason: selectedReportReason,
+          speciesName: specimen.koreanName,
+          question: targetMsg.questionPrompt || '',
+          headline: targetMsg.headline || '',
+          answer: targetMsg.text,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || '신고 실패');
+      }
+
+      setMessages((prev) =>
+        prev.map((m) => (m.id === targetMsg.id ? { ...m, reported: true } : m))
+      );
+      setActiveSheet(null);
+      showToast('신고가 접수되었어요');
+    } catch {
+      showToast('신고 전송에 실패했어요. 잠시 후 다시 시도해 주세요');
+    } finally {
+      setIsSubmittingReport(false);
+    }
+  };
+
+  const renderCardIcon = (kind: 'trait' | 'diet' | 'habitat' | 'compare') => {
+    if (kind === 'trait') {
+      return specimen.category === 'plants' ? (
+        <Leaf className="w-4 h-4 text-[#202320]" />
+      ) : specimen.category === 'fungi' ? (
+        <Sparkles className="w-4 h-4 text-[#202320]" />
+      ) : (
+        <Volume2 className="w-4 h-4 text-[#202320]" />
+      );
+    }
+    if (kind === 'diet') {
+      return specimen.category === 'plants' || specimen.category === 'fungi' ? (
+        <Leaf className="w-4 h-4 text-[#202320]" />
+      ) : (
+        <Apple className="w-4 h-4 text-[#202320]" />
+      );
+    }
+    if (kind === 'habitat') {
+      return <MapPin className="w-4 h-4 text-[#202320]" />;
+    }
+    return <Search className="w-4 h-4 text-[#202320]" />;
+  };
+
+  const hasConversation = messages.length > 0;
+  const lastAiIndex = (() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].sender === 'ai') return i;
+    }
+    return -1;
+  })();
 
   return (
     <div
-      id="ai-chatbot-backdrop"
-      className="fixed inset-0 z-60 bg-stone-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 select-none"
-      onClick={onClose}
+      id="doctor-chat-modal"
+      className="fixed inset-0 z-[80] bg-black/35 backdrop-blur-xs flex justify-center select-none"
     >
-      <motion.div
-        initial={{ y: '100%', opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        exit={{ y: '100%', opacity: 0 }}
-        transition={{ type: 'spring', damping: 26, stiffness: 320 }}
-        onClick={(e) => e.stopPropagation()}
-        className="bg-[#F6F8F6] text-stone-900 rounded-t-3xl sm:rounded-3xl max-w-md w-full h-[82vh] max-h-[700px] shadow-2xl flex flex-col overflow-hidden"
-      >
-        {/* Header */}
-        <div className="p-3.5 bg-white flex items-center justify-between shrink-0 shadow-sm">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="relative w-9 h-9 rounded-2xl bg-stone-900 flex items-center justify-center text-white shadow-xs shrink-0">
-              <Bot className="w-5 h-5 text-emerald-400" />
-              <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-emerald-500 rounded-full border-2 border-white" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <h3 className="text-sm font-bold text-stone-900 truncate">
-                  {specimen.koreanName}
-                </h3>
-                <span className="text-[10px] font-bold text-purple-700 bg-purple-50 border border-purple-200/70 px-1.5 py-0.5 rounded-md shrink-0">
-                  AI가 생성한 내용
-                </span>
-              </div>
-              <p className="text-[10px] text-stone-500 truncate flex items-center gap-1.5">
-                <span>
-                  참고용 AI 생태 해설 · 오늘 남은 질문{' '}
-                  <span className="font-bold text-stone-700 tabular-nums">
-                    {remainingCount} / {dailyLimit}
-                  </span>
-                </span>
-                {!userStats?.isProUser && onOpenSubscriptionModal && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenSubscriptionModal('chatbot_limit');
-                    }}
-                    className="text-[10px] font-bold text-[#526b07] bg-[#f4fbdd] px-1.5 py-0.5 rounded-md border border-[#c4eb43]/80 cursor-pointer shrink-0"
-                  >
-                    PRO 30회
-                  </button>
-                )}
-              </p>
-            </div>
-          </div>
+      <div className="relative w-full max-w-md h-full bg-[#fcfcfc] flex flex-col overflow-hidden shadow-2xl">
+        {/* Top Ambient Lavender-Ice Wash */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-72 bg-[radial-gradient(ellipse_90%_75%_at_50%_0%,rgba(218,225,255,0.58)_0%,rgba(237,241,255,0.22)_55%,rgba(252,252,252,0)_100%)]"
+        />
+        {/* Bottom Subtle Glow */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#eef2ff]/65 via-[#fcfcfc]/85 to-transparent"
+        />
 
+        {/* Header Bar */}
+        <header className="relative z-10 h-14 px-4 flex items-center justify-between shrink-0">
           <button
             type="button"
-            onClick={onClose}
-            aria-label="닫기"
-            className="p-1.5 rounded-full text-stone-400 hover:text-stone-900 hover:bg-stone-100 transition-colors cursor-pointer shrink-0"
+            onClick={() => {
+              if (hasConversation || Boolean(failedQuery)) {
+                setMessages([]);
+                setFailedQuery(null);
+                setIsLoading(false);
+                setActiveSheet(null);
+                setInputText('');
+                return;
+              }
+              onClose();
+            }}
+            aria-label="뒤로"
+            className="w-10 h-10 rounded-full bg-white shadow-[0_2px_10px_rgba(0,0,0,0.06)] border border-black/[0.04] flex items-center justify-center text-[#202320] hover:bg-[#f5f6f5] active:scale-95 transition-all cursor-pointer"
           >
-            <X className="w-5 h-5" />
+            <ChevronLeft className="w-5 h-5 stroke-[2.2]" />
           </button>
-        </div>
+          <h1 className="text-[15px] font-bold text-[#202320] tracking-tight">척척박사</h1>
+          <div className="w-10 h-10" aria-hidden="true" />
+        </header>
 
-        {under14 ? (
-          <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-3">
-            <div className="w-12 h-12 rounded-2xl bg-stone-200 text-stone-600 flex items-center justify-center">
-              <AlertCircle className="w-6 h-6" />
-            </div>
-            <h4 className="text-[15px] font-bold text-stone-900">만 14세 미만 계정 안내</h4>
-            <p className="text-xs text-stone-500 leading-relaxed max-w-xs">
-              만 14세 미만 회원은 개인정보 보호 정책에 따라 AI 척척박사 대화 기능을 이용할 수 없어요.
-              도감의 공식 생태 출처 정보를 확인해 보세요.
-            </p>
-            <button
-              type="button"
-              onClick={onClose}
-              className="mt-2 px-5 py-2.5 rounded-xl bg-stone-900 text-white text-xs font-bold cursor-pointer"
-            >
-              닫기
-            </button>
-          </div>
-        ) : (
-          <>
-            {/* Chat Message Scrollable Container */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-3 scrollbar-none">
-              {messages.map((msg) => {
-                const isAi = msg.sender === 'ai';
-                return (
-                  <div
-                    key={msg.id}
-                    className={`flex items-start gap-2 ${
-                      isAi ? 'justify-start' : 'justify-end'
-                    }`}
-                  >
-                    {isAi && (
-                      <div className="w-7 h-7 rounded-xl bg-stone-900 text-emerald-400 flex items-center justify-center text-xs shrink-0 mt-0.5 shadow-2xs">
-                        <Sparkles className="w-3.5 h-3.5" />
+        {/* Scrollable Content Area */}
+        <div className="relative z-10 flex-1 overflow-y-auto px-5 pb-4 scrollbar-none">
+          {!hasConversation ? (
+            /* C-19a: Empty / Welcome Screen */
+            <div className="min-h-full flex flex-col justify-between pt-5 pb-2">
+              <div className="flex flex-col items-center">
+                <div className="relative">
+                  <div className="w-[156px] h-[156px] rounded-[28px] overflow-hidden bg-[#eceeed] shadow-[0_12px_32px_rgba(0,0,0,0.08)] flex items-center justify-center">
+                    {currentPhoto && !heroImgFailed ? (
+                      <img
+                        src={currentPhoto}
+                        alt={speciesName}
+                        referrerPolicy="no-referrer"
+                        onError={() => setHeroImgFailed(true)}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-gradient-to-br from-[#eef2ff] to-[#e6f6ec] flex flex-col items-center justify-center text-[#626961] gap-1.5 px-3 text-center">
+                        <GraduationCap className="w-9 h-9 text-[#3b3f4c]" />
+                        <span className="text-[12px] font-semibold truncate max-w-full">
+                          {speciesName}
+                        </span>
                       </div>
                     )}
-                    <div
-                      className={`max-w-[82%] rounded-2xl p-3 text-xs leading-relaxed ${
-                        isAi
-                          ? 'bg-white text-stone-800 shadow-xs whitespace-pre-line'
-                          : 'bg-stone-900 text-white font-medium shadow-sm'
-                      }`}
-                    >
-                      {msg.text}
-                    </div>
                   </div>
-                );
-              })}
-
-              {isTyping && (
-                <div className="flex items-center gap-2 text-stone-400 text-xs py-1">
-                  <div className="w-6 h-6 rounded-lg bg-stone-200 flex items-center justify-center">
-                    <Bot className="w-3.5 h-3.5 text-stone-600 animate-pulse" />
-                  </div>
-                  <span className="text-[11px] font-medium animate-pulse">
-                    {specimen.koreanName} 생태 정보 정리 중...
-                  </span>
-                </div>
-              )}
-
-              {/* C-19d: API 실패 시 재시도 UI (횟수 차감 안 됨) */}
-              {failedQuery && !isTyping && (
-                <div className="flex items-start gap-2 justify-start">
-                  <div className="w-7 h-7 rounded-xl bg-[#fff3ee] text-[#ff5100] flex items-center justify-center shrink-0 mt-0.5">
-                    <AlertCircle className="w-3.5 h-3.5" />
-                  </div>
-                  <div className="max-w-[85%] rounded-2xl p-3 bg-white border border-[#ff5100]/25 shadow-xs space-y-2">
-                    <p className="text-xs font-semibold text-stone-800">
-                      일시적으로 답변을 불러오지 못했어요.
-                    </p>
-                    <p className="text-[11px] text-stone-500">
-                      오늘 질문 횟수는 차감되지 않았어요. 다시 시도해 주세요.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={handleRetry}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-900 text-white text-[11px] font-bold hover:bg-stone-800 transition-colors cursor-pointer"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      다시 시도하기
-                    </button>
+                  <div className="absolute -bottom-2 -right-2 w-10 h-10 rounded-full bg-[#e6eafb] border-2 border-white shadow-sm flex items-center justify-center">
+                    <GraduationCap className="w-5 h-5 fill-[#181a18] text-[#181a18]" />
                   </div>
                 </div>
-              )}
 
-              <div ref={messagesEndRef} />
-            </div>
+                <h2 className="mt-5 text-center text-[25px] font-extrabold text-[#202320] leading-[1.3] tracking-tight text-balance">
+                  {speciesName},
+                  <br />
+                  뭐가 궁금해요?
+                </h2>
+              </div>
 
-            {/* Recommended Chips Toolbar */}
-            <div className="px-3.5 pt-2 pb-1.5 bg-white/70 shrink-0">
-              <p className="text-[10px] font-bold text-stone-400 mb-1.5 flex items-center gap-1">
-                <HelpCircle className="w-3 h-3 text-stone-400" />
-                추천 질문
-              </p>
-              <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-none">
-                {questionChips.map((chip, idx) => (
+              {/* 2x2 Starter Cards */}
+              <div className="grid grid-cols-2 gap-2.5 mt-7">
+                {starterCards.map((card) => (
                   <button
-                    key={idx}
+                    key={card.id}
                     type="button"
-                    disabled={isTyping || remainingCount <= 0}
-                    onClick={() => handleSendMessage(chip)}
-                    className="px-2.5 py-1 bg-stone-100 hover:bg-stone-200 disabled:opacity-40 text-stone-700 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors active:scale-95 shrink-0 cursor-pointer"
+                    disabled={isLoading}
+                    onClick={() => handleSend(card.query)}
+                    className="bg-white hover:bg-[#fafbfa] active:scale-[0.98] rounded-[20px] border border-[#e6e9e5] p-3.5 text-left flex flex-col justify-between gap-3 min-h-[112px] transition-all shadow-[0_1px_4px_rgba(0,0,0,0.02)] cursor-pointer disabled:opacity-50"
                   >
-                    {chip}
+                    <span
+                      className={`w-9 h-9 rounded-full ${card.iconBg} flex items-center justify-center shrink-0`}
+                    >
+                      {renderCardIcon(card.kind)}
+                    </span>
+                    <span className="text-[13.5px] font-semibold text-[#202320] leading-[1.38] whitespace-pre-line break-keep">
+                      {card.label}
+                    </span>
                   </button>
                 ))}
               </div>
             </div>
+          ) : (
+            /* C-19b / C-19b3 / C-19g / C-19k / C-19d: Active Conversation */
+            <div className="space-y-5 pt-1">
+              {/* Top Floating Context Pill */}
+              <div className="sticky top-0 z-20 flex justify-center py-1 pointer-events-none">
+                <div className="inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full bg-white/95 backdrop-blur-sm border border-[#e6e9e5] shadow-[0_2px_10px_rgba(0,0,0,0.05)] max-w-full">
+                  <div className="w-5 h-5 rounded-full overflow-hidden bg-[#eceeed] shrink-0 flex items-center justify-center">
+                    {currentPhoto && !heroImgFailed ? (
+                      <img
+                        src={currentPhoto}
+                        alt={speciesName}
+                        referrerPolicy="no-referrer"
+                        onError={() => setHeroImgFailed(true)}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <GraduationCap className="w-3 h-3 text-[#202320]" />
+                    )}
+                  </div>
+                  <span className="text-[12.5px] font-semibold text-[#202320] truncate">
+                    {capturePillLabel}
+                  </span>
+                </div>
+              </div>
 
-            {/* Bottom Chat Input Bar */}
-            <div className="p-3 bg-white shrink-0">
-              {remainingCount <= 0 ? (
-                !userStats?.isProUser && onOpenSubscriptionModal ? (
-                  <div className="rounded-2xl bg-[#f7fde8] border border-[#c4eb43] p-3.5 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-[13px] font-bold text-[#202320] break-keep">
-                        오늘 무료 질문 5회를 모두 썼어요
+              {/* Chat Turns */}
+              <div className="space-y-5">
+                {messages.map((msg, idx) => {
+                  if (msg.sender === 'user') {
+                    return (
+                      <div key={msg.id} className="flex justify-end">
+                        <div className="max-w-[82%] bg-[#e8effd] text-[#202320] rounded-[18px] rounded-tr-[6px] px-4 py-2.5 text-[14px] font-medium leading-[1.5] break-keep">
+                          {msg.text}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  const isLatestAi = idx === lastAiIndex;
+                  const msgSources = msg.sources && msg.sources.length > 0 ? msg.sources : realSources;
+
+                  return (
+                    <div key={msg.id} className="space-y-3.5">
+                      <div className="flex items-start gap-2.5">
+                        <div className="w-8 h-8 rounded-full bg-[#e6eafb] flex items-center justify-center shrink-0 mt-0.5">
+                          <GraduationCap className="w-4 h-4 fill-[#181a18] text-[#181a18]" />
+                        </div>
+
+                        <div className="flex-1 min-w-0 space-y-2">
+                          {msg.headline && (
+                            <h3 className="text-[18px] font-bold text-[#202320] leading-[1.35] tracking-tight break-keep">
+                              {msg.headline}
+                            </h3>
+                          )}
+                          <p className="text-[14px] text-[#353a34] leading-[1.6] whitespace-pre-line break-keep">
+                            {msg.text}
+                          </p>
+
+                          <div className="flex items-center gap-3 pt-0.5 text-[12px] text-[#8c948a]">
+                            <button
+                              type="button"
+                              onClick={() => setActiveSheet({ type: 'sources', sources: msgSources })}
+                              className="hover:text-[#202320] transition-colors cursor-pointer tabular-nums"
+                            >
+                              AI 답변 · 출처 {msgSources.length}곳
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(msg.reported)}
+                              onClick={() => {
+                                setSelectedReportReason(REPORT_REASONS[0]);
+                                setActiveSheet({ type: 'report', message: msg });
+                              }}
+                              className={`transition-colors ${
+                                msg.reported
+                                  ? 'text-[#a3aaa1] cursor-default'
+                                  : 'underline underline-offset-2 hover:text-[#202320] cursor-pointer'
+                              }`}
+                            >
+                              {msg.reported ? '신고됨' : '신고'}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="border-b border-[#efefef]" />
+
+                      {/* Follow-up Suggestion Chips under the latest AI turn */}
+                      {isLatestAi &&
+                        !isLoading &&
+                        !failedQuery &&
+                        msg.followUps &&
+                        msg.followUps.length > 0 && (
+                          <div className="pl-[42px] flex flex-col items-start gap-2 pt-0.5">
+                            {msg.followUps.map((followUp, fIdx) => (
+                              <button
+                                key={fIdx}
+                                type="button"
+                                onClick={() => handleSend(followUp)}
+                                className="inline-flex items-center gap-2 bg-[#efeafd] hover:bg-[#e5defb] active:scale-[0.98] text-[#202320] rounded-full px-3.5 py-2 text-[13px] font-medium transition-colors cursor-pointer text-left max-w-full"
+                              >
+                                <Search className="w-3.5 h-3.5 text-[#3b374c] shrink-0" />
+                                <span className="truncate">{followUp}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                    </div>
+                  );
+                })}
+
+                {/* C-19k: Loading State */}
+                {isLoading && (
+                  <div className="flex items-center gap-2.5 py-1">
+                    <div className="w-8 h-8 rounded-full bg-[#e6eafb] flex items-center justify-center shrink-0">
+                      <GraduationCap className="w-4 h-4 fill-[#181a18] text-[#181a18]" />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[13.5px] font-medium text-[#353a34]">
+                        AI가 백과를 넘겨 보고 있어요
+                      </span>
+                      <span className="inline-flex items-center gap-1" aria-hidden="true">
+                        <span
+                          className="w-1.5 h-1.5 rounded-full bg-[#a58af8] animate-bounce"
+                          style={{ animationDelay: '0ms' }}
+                        />
+                        <span
+                          className="w-1.5 h-1.5 rounded-full bg-[#f58eb6] animate-bounce"
+                          style={{ animationDelay: '150ms' }}
+                        />
+                        <span
+                          className="w-1.5 h-1.5 rounded-full bg-[#f5c25b] animate-bounce"
+                          style={{ animationDelay: '300ms' }}
+                        />
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* C-19d: Error & Retry Card */}
+                {failedQuery && !isLoading && (
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-8 h-8 rounded-full bg-[#e6eafb] flex items-center justify-center shrink-0 mt-0.5">
+                      <GraduationCap className="w-4 h-4 fill-[#181a18] text-[#181a18]" />
+                    </div>
+                    <div className="flex-1 bg-white rounded-[20px] border border-[#e6e9e5] p-4 space-y-3.5 shadow-[0_1px_4px_rgba(0,0,0,0.03)]">
+                      <p className="text-[14px] font-medium text-[#202320] leading-[1.55]">
+                        답변을 가져오지 못했어요.
+                        <br />
+                        잠시 후 다시 시도해 주세요.
                       </p>
-                      <p className="text-[11px] text-[#555c54] mt-0.5 break-keep">
-                        PRO에서는 하루 30회까지 바로 이어서 물어볼 수 있어요
+                      <button
+                        type="button"
+                        onClick={handleRetry}
+                        className="w-full h-11 rounded-[12px] bg-black hover:bg-[#202320] text-white text-[14px] font-bold transition-colors cursor-pointer"
+                      >
+                        다시 시도
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div ref={messagesEndRef} />
+            </div>
+          )}
+        </div>
+
+        {/* Bottom Composer & AI Disclaimer */}
+        <div className="relative z-10 px-4 pt-2 pb-4 shrink-0">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSend();
+            }}
+            className="flex items-center gap-2 bg-white rounded-full pl-5 pr-2 py-1.5 shadow-[0_4px_20px_rgba(0,0,0,0.07)] border border-[#eceeed]"
+          >
+            <input
+              ref={inputRef}
+              type="text"
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
+              disabled={isLoading}
+              placeholder={
+                hasConversation
+                  ? '이어서 물어보세요'
+                  : `${speciesName}에게 궁금한 걸 물어보세요`
+              }
+              className="flex-1 bg-transparent text-[14px] text-[#202320] placeholder:text-[#8c948a] focus:outline-none min-w-0 disabled:opacity-60"
+            />
+            <button
+              type="submit"
+              disabled={!inputText.trim() || isLoading}
+              aria-label="보내기"
+              className={`w-10 h-10 rounded-full flex items-center justify-center transition-all shrink-0 ${
+                inputText.trim() && !isLoading
+                  ? 'bg-black text-white hover:bg-[#202320] cursor-pointer active:scale-95'
+                  : 'bg-[#eceeed] text-[#6d746b] cursor-default'
+              }`}
+            >
+              <ArrowUp className="w-4.5 h-4.5 stroke-[2.2]" />
+            </button>
+          </form>
+
+          <div className="mt-2.5 flex items-center justify-center gap-1.5 px-2">
+            <span className="px-1 py-[1.5px] rounded-[4px] border border-[#b7bdb5] text-[9.5px] font-bold text-[#6d746b] leading-none shrink-0">
+              AI
+            </span>
+            <span className="text-[11px] text-[#7a8278] leading-tight truncate">
+              척척박사는 실수할 수 있습니다. 중요한 정보는 반드시 확인하세요.
+            </span>
+          </div>
+        </div>
+
+        {/* Local Toast inside Modal */}
+        <AnimatePresence>
+          {localToast && (
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 12 }}
+              className="absolute bottom-24 left-1/2 -translate-x-1/2 z-[95] bg-[#202320] text-white text-[12.5px] font-semibold px-4 py-2.5 rounded-xl shadow-xl flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Check className="w-4 h-4 text-[#c4eb43]" />
+              <span>{localToast}</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Bottom Sheets: C-19c, C-19h, C-19j, C-19i, C-19f, C-19l */}
+        <AnimatePresence>
+          {activeSheet && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => {
+                if (activeSheet.type === 'sources' || activeSheet.type === 'report' || activeSheet.type === 'paywall') {
+                  setActiveSheet(null);
+                }
+              }}
+              className="fixed inset-0 z-[90] bg-black/45 flex items-end sm:items-center justify-center"
+            >
+              <motion.div
+                initial={{ y: '100%' }}
+                animate={{ y: 0 }}
+                exit={{ y: '100%' }}
+                transition={{ type: 'spring', damping: 28, stiffness: 320 }}
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-md bg-white rounded-t-[28px] sm:rounded-[28px] px-5 pt-3 pb-7 shadow-2xl space-y-5"
+              >
+                <div className="w-9 h-1 rounded-full bg-[#e0e3df] mx-auto" />
+
+                {/* C-19c: Paywall (Free Plan Gate) */}
+                {activeSheet.type === 'paywall' && (
+                  <>
+                    <div className="space-y-1.5">
+                      <h3 className="text-[18px] font-bold text-[#202320]">
+                        척척박사는 이용권 전용이에요
+                      </h3>
+                      <p className="text-[13.5px] text-[#626961] leading-[1.55] break-keep">
+                        이용권이 있으면 횟수 제한 없이 궁금한 걸 물어볼 수 있어요.
+                      </p>
+                    </div>
+                    <div className="flex gap-2.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setActiveSheet(null)}
+                        className="flex-1 h-12 rounded-[14px] bg-[#f4f5f4] hover:bg-[#eaede9] text-[#202320] text-[14px] font-bold cursor-pointer transition-colors"
+                      >
+                        닫기
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveSheet(null);
+                          onClose();
+                          onOpenSubscriptionModal?.('chatbot_limit');
+                        }}
+                        className="flex-1 h-12 rounded-[14px] bg-black hover:bg-[#202320] text-white text-[14px] font-bold cursor-pointer transition-colors"
+                      >
+                        이용권 보기
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                {/* C-19h: Under-14 Guardian Consent Needed */}
+                {activeSheet.type === 'guardian' && (
+                  <>
+                    <div className="space-y-1.5">
+                      <h3 className="text-[18px] font-bold text-[#202320]">
+                        보호자 동의가 필요해요
+                      </h3>
+                      <p className="text-[13.5px] text-[#626961] leading-[1.55] break-keep">
+                        {userAccount?.guardianConsentPending
+                          ? '보호자님께 동의 요청을 보냈어요. 보호자님이 동의하면 척척박사에게 물어볼 수 있어요.'
+                          : '보호자님이 동의하면 척척박사에게 물어볼 수 있어요.'}
+                      </p>
+                    </div>
+                    <div className="flex gap-2.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={onClose}
+                        className="flex-1 h-12 rounded-[14px] bg-[#f4f5f4] hover:bg-[#eaede9] text-[#202320] text-[14px] font-bold cursor-pointer transition-colors"
+                      >
+                        닫기
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(userAccount?.guardianConsentPending)}
+                        onClick={() => {
+                          onUpdateAccount?.({ guardianConsentPending: true });
+                          showToast('보호자님께 동의 요청을 보냈어요');
+                        }}
+                        className="flex-1 h-12 rounded-[14px] bg-black hover:bg-[#202320] disabled:bg-[#c7ccc6] text-white text-[14px] font-bold cursor-pointer transition-colors whitespace-nowrap px-3"
+                      >
+                        {userAccount?.guardianConsentPending ? '요청 보냄' : '보호자님께 요청 보내기'}
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                {/* C-19j: AI Feature Disabled */}
+                {activeSheet.type === 'aiDisabled' && (
+                  <>
+                    <div className="space-y-1.5">
+                      <h3 className="text-[18px] font-bold text-[#202320]">
+                        AI 기능이 꺼져 있어요
+                      </h3>
+                      <p className="text-[13.5px] text-[#626961] leading-[1.55] break-keep">
+                        켜면 질문과 생물 정보를 AI 회사에 보내 답을 받아요.
+                      </p>
+                    </div>
+                    <div className="flex gap-2.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={onClose}
+                        className="flex-1 h-12 rounded-[14px] bg-[#f4f5f4] hover:bg-[#eaede9] text-[#202320] text-[14px] font-bold cursor-pointer transition-colors"
+                      >
+                        닫기
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateStats?.({ aiAssistantEnabled: true });
+                          if (under14 && hasGuardianConsent) {
+                            try {
+                              if (localStorage.getItem(U14_NOTICE_STORAGE_KEY) !== 'true') {
+                                setActiveSheet({ type: 'u14Notice' });
+                                return;
+                              }
+                            } catch {}
+                          }
+                          setActiveSheet(null);
+                          showToast('AI 척척박사 기능이 켜졌어요');
+                        }}
+                        className="flex-1 h-12 rounded-[14px] bg-black hover:bg-[#202320] text-white text-[14px] font-bold cursor-pointer transition-colors"
+                      >
+                        동의하고 켜기
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                {/* C-19i: Under-14 First-Use Notice */}
+                {activeSheet.type === 'u14Notice' && (
+                  <>
+                    <div className="space-y-1.5">
+                      <h3 className="text-[18px] font-bold text-[#202320]">AI가 답해요</h3>
+                      <p className="text-[13.5px] text-[#626961] leading-[1.55] break-keep">
+                        틀릴 수도 있어요. 적은 질문은 AI 회사로 보내져요. 이름 · 학교 · 전화번호는
+                        적지 마세요.
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => {
-                        onClose();
-                        onOpenSubscriptionModal('chatbot_limit');
+                        try {
+                          localStorage.setItem(U14_NOTICE_STORAGE_KEY, 'true');
+                        } catch {}
+                        setActiveSheet(null);
                       }}
-                      className="px-3.5 py-2 rounded-xl bg-black hover:bg-[#202320] text-white text-[12px] font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                      className="w-full h-12 rounded-[14px] bg-black hover:bg-[#202320] text-white text-[14px] font-bold cursor-pointer transition-colors"
                     >
-                      30회 열기
+                      알겠어요
                     </button>
-                  </div>
-                ) : (
-                  <div className="text-center py-2 text-xs text-stone-500 font-medium">
-                    오늘 질문 횟수({dailyLimit}회)를 모두 사용했어요. 내일 다시 이용할 수 있어요.
-                  </div>
-                )
-              ) : (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleSendMessage();
-                  }}
-                  className="flex items-center gap-2"
-                >
-                  <input
-                    type="text"
-                    value={inputText}
-                    onChange={(e) => setInputText(e.target.value)}
-                    disabled={isTyping}
-                    placeholder="생물에 대해 궁금한 점을 물어보세요"
-                    className="flex-1 px-3.5 py-2.5 bg-stone-50 rounded-xl text-xs text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-1 focus:ring-stone-900 shadow-2xs font-medium disabled:opacity-60"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!inputText.trim() || isTyping}
-                    aria-label="보내기"
-                    className="w-10 h-10 rounded-xl bg-stone-900 text-white flex items-center justify-center shadow-md disabled:opacity-30 transition-all active:scale-95 shrink-0 cursor-pointer"
-                  >
-                    <Send className="w-4 h-4 text-emerald-400" />
-                  </button>
-                </form>
-              )}
-            </div>
-          </>
-        )}
-      </motion.div>
+                  </>
+                )}
+
+                {/* C-19f: Report Answer Bottom Sheet */}
+                {activeSheet.type === 'report' && (
+                  <>
+                    <div className="space-y-1">
+                      <h3 className="text-[18px] font-bold text-[#202320]">
+                        이 답변을 신고하는 이유를 알려주세요
+                      </h3>
+                      <p className="text-[13px] text-[#8c948a]">
+                        질문과 답이 함께 전달돼요.
+                      </p>
+                    </div>
+
+                    <div className="space-y-1">
+                      {REPORT_REASONS.map((reason) => {
+                        const selected = selectedReportReason === reason;
+                        return (
+                          <button
+                            key={reason}
+                            type="button"
+                            onClick={() => setSelectedReportReason(reason)}
+                            className="w-full py-3 flex items-center justify-between text-left cursor-pointer"
+                          >
+                            <span className="text-[14.5px] font-medium text-[#202320]">
+                              {reason}
+                            </span>
+                            <span
+                              className={`w-5 h-5 rounded-full flex items-center justify-center transition-colors ${
+                                selected
+                                  ? 'border-2 border-black'
+                                  : 'border border-[#c7ccc6]'
+                              }`}
+                            >
+                              {selected && (
+                                <span className="w-2.5 h-2.5 rounded-full bg-black" />
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isSubmittingReport}
+                      onClick={() => void handleSubmitReport(activeSheet.message)}
+                      className="w-full h-12 rounded-[14px] bg-black hover:bg-[#202320] disabled:opacity-50 text-white text-[14px] font-bold cursor-pointer transition-colors"
+                    >
+                      {isSubmittingReport ? '전송 중...' : '신고하기'}
+                    </button>
+                  </>
+                )}
+
+                {/* C-19l: Answer Sources Bottom Sheet */}
+                {activeSheet.type === 'sources' && (
+                  <>
+                    <div className="space-y-1">
+                      <h3 className="text-[18px] font-bold text-[#202320]">이 답변의 출처</h3>
+                      <p className="text-[13px] text-[#626961]">
+                        AI가 아래 자료를 바탕으로 정리했어요.
+                      </p>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {activeSheet.sources.map((src) =>
+                        src.type === 'encyclopedia' ? (
+                          <button
+                            key={src.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveSheet(null);
+                              onClose();
+                              onOpenEncyclopedia?.();
+                            }}
+                            className="w-full bg-[#f6f7f6] hover:bg-[#eff1ef] rounded-[16px] px-4 py-3.5 flex items-center gap-3.5 text-left transition-colors cursor-pointer"
+                          >
+                            <BookOpen className="w-5 h-5 text-[#202320] shrink-0" />
+                            <div className="flex-1 min-w-0">
+                              <p className="text-[14px] font-bold text-[#202320] truncate">
+                                {src.title}
+                              </p>
+                              <p className="text-[12.5px] text-[#626961] truncate mt-0.5">
+                                {src.subtitle}
+                              </p>
+                            </div>
+                            <ChevronRight className="w-4 h-4 text-[#8c948a] shrink-0" />
+                          </button>
+                        ) : (
+                          <a
+                            key={src.id}
+                            href={src.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full bg-[#f6f7f6] hover:bg-[#eff1ef] rounded-[16px] px-4 py-3.5 flex items-center gap-3.5 text-left transition-colors cursor-pointer"
+                          >
+                            <ExternalLink className="w-5 h-5 text-[#202320] shrink-0" />
+                            <div className="flex-1 min-w-0">
+                              <p className="text-[14px] font-bold text-[#202320] truncate">
+                                {src.title}
+                              </p>
+                              <p className="text-[12.5px] text-[#626961] truncate mt-0.5">
+                                {src.subtitle}
+                              </p>
+                            </div>
+                            <ChevronRight className="w-4 h-4 text-[#8c948a] shrink-0" />
+                          </a>
+                        )
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setActiveSheet(null)}
+                      className="w-full h-12 rounded-[14px] bg-black hover:bg-[#202320] text-white text-[14px] font-bold cursor-pointer transition-colors"
+                    >
+                      닫기
+                    </button>
+                  </>
+                )}
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
     </div>
   );
 };

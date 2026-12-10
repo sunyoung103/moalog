@@ -37,7 +37,6 @@ import {
 import { Specimen, UserStats, SpecimenCategory, NaturalistPersona, UserAccount } from '../types';
 import { SPECIES_ECOLOGY_ENCYCLOPEDIA, NATURALIST_PERSONAS, HOTSPOT_DATA } from '../data/hotspots';
 import { ReportView } from './ReportView';
-import { ExportCardModal } from './ExportCardModal';
 import { ProUpsellContext } from './SubscriptionModal';
 import {
   GestureArchiveCollection,
@@ -241,9 +240,6 @@ export function ArchiveView({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isMultiDeleteConfirmOpen, setIsMultiDeleteConfirmOpen] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
-  const [isExportCardModalOpen, setIsExportCardModalOpen] = useState(false);
-  const [exportTargetSpecimen, setExportTargetSpecimen] = useState<Specimen | null>(null);
-  const [exportCardInitialMode, setExportCardInitialMode] = useState<'specimen' | 'summary'>('specimen');
   const [currentShareCardIndex, setCurrentShareCardIndex] = useState(0);
   const [shareCopyToast, setShareCopyToast] = useState<string | null>(null);
   const [expandedSpeciesId, setExpandedSpeciesId] = useState<string | null>(null);
@@ -1303,7 +1299,7 @@ export function ArchiveView({
                         <span className="block text-xs font-bold text-stone-900 truncate max-w-[90px]">
                           {sp.koreanName}
                         </span>
-                        <span className="block text-[10px] text-amber-700 font-semibold">후보 선택 ›</span>
+                        <span className="block text-[10px] text-amber-700 font-semibold">확인 필요 ›</span>
                       </div>
                     </button>
                   ))}
@@ -1409,11 +1405,6 @@ export function ArchiveView({
             onOpenQuestModal={onOpenQuestModal}
             onOpenAttendance={onOpenAttendance}
             onOpenSubscriptionModal={onOpenSubscriptionModal}
-            onOpenReportShare={() => {
-              setExportCardInitialMode('summary');
-              setExportTargetSpecimen(null);
-              setIsExportCardModalOpen(true);
-            }}
           />
         )}
           </div>
@@ -1623,17 +1614,6 @@ export function ArchiveView({
           </div>
         )}
       </AnimatePresence>
-
-      {/* Samsung Health Style Glassmorphism Eco Card Modal */}
-      <ExportCardModal
-        isOpen={isExportCardModalOpen}
-        onClose={() => setIsExportCardModalOpen(false)}
-        specimen={exportTargetSpecimen}
-        specimens={specimens}
-        userStats={userStats}
-        userAccount={userAccount}
-        initialMode={exportCardInitialMode}
-      />
 
       {/* FLOW P-3 STEP 3: Light-mode floating lock card when free slot limit is reached */}
       {!userStats.isProUser && slotSummary.isFull && (

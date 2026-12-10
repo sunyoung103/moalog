@@ -1,21 +1,19 @@
-import React, { useState, useMemo } from 'react';
-import { Specimen, UserStats, EXPLORER_TITLES, UserAccount } from '../types';
-import { X, Download, Share2, Check, Camera } from 'lucide-react';
+import React, { useState } from 'react';
+import { Specimen, UserStats, UserAccount } from '../types';
+import { X, Download, Share2, Camera } from 'lucide-react';
 import { motion } from 'motion/react';
-import { evaluateExplorerBadges } from '../data/badges';
 import { formatSpeciesDisplayName, getSpeciesTaxonomyCategoryLabel } from '../utils/speciesNameHelper';
 import { isSpecimenProtected } from '../data/communityMapData';
 import { getProtectedRegionLabel } from '../utils/imagePrivacy';
-import { getLevelFromXp, getRequiredXpForLevel, getUnder14DesignFlags, NEW_SPECIES_XP_REWARD } from '../utils/levelPolicy';
+import { getUnder14DesignFlags } from '../utils/levelPolicy';
 
 export interface ExportCardModalProps {
   isOpen: boolean;
   onClose: () => void;
   specimen?: Specimen | null;
-  specimens: Specimen[];
+  specimens?: Specimen[];
   userStats: UserStats;
   userAccount?: UserAccount;
-  initialMode?: 'specimen' | 'summary';
   onShowToast?: (msg: string) => void;
 }
 
@@ -23,56 +21,17 @@ export const ExportCardModal: React.FC<ExportCardModalProps> = ({
   isOpen,
   onClose,
   specimen,
-  specimens = [],
   userStats,
   userAccount,
-  initialMode = 'specimen',
   onShowToast,
 }) => {
   const [cutoutMode, setCutoutMode] = useState<'cutout' | 'full'>('cutout');
   const [formatMode, setFormatMode] = useState<'card' | 'photo'>('card');
   const [includeNameLogo, setIncludeNameLogo] = useState(true);
-  const [reportCardFormat, setReportCardFormat] = useState<'quad' | 'single'>('quad');
-  const [selectedRecentIndex, setSelectedRecentIndex] = useState(0);
-
-  const recentSpecimens = useMemo(() => {
-    const collected = specimens.filter(
-      (s) => s.isCollected && !s.isDeleted && (s.originalImage || s.stickerImage || s.observations?.[0]?.photoUrl)
-    );
-    const sorted = [...collected].sort((a, b) => {
-      const dateA = a.observations?.[0]?.date || '';
-      const dateB = b.observations?.[0]?.date || '';
-      return dateB.localeCompare(dateA);
-    });
-    return sorted.slice(0, 4);
-  }, [specimens]);
 
   if (!isOpen) return null;
 
   const { showShare } = getUnder14DesignFlags(userAccount);
-  const activeMode = initialMode;
-  const badges = evaluateExplorerBadges(specimens, userStats, userAccount);
-  const unlockedBadgesCount = badges.filter((b) => b.isUnlocked).length;
-  const collectedCount = specimens.filter((s) => s.isCollected && !s.isPending && !s.isDeleted).length;
-
-  const exp = Math.max(userStats.exp || 0, collectedCount * NEW_SPECIES_XP_REWARD);
-  const currentLevel = getLevelFromXp(exp);
-  const levelIdx =
-    currentLevel >= 30 ? 4 : currentLevel >= 20 ? 3 : currentLevel >= 10 ? 2 : currentLevel >= 5 ? 1 : 0;
-  const levelData = EXPLORER_TITLES.ko.levels[levelIdx] || EXPLORER_TITLES.ko.levels[0];
-  const personaKey = (userStats.persona as keyof typeof EXPLORER_TITLES.ko.personas) || 'general';
-  const personaData = EXPLORER_TITLES.ko.personas[personaKey] || EXPLORER_TITLES.ko.personas.general;
-  const levelFullTitle = `${levelData.adj} ${personaData.title}`;
-
-  const nextTierLevel =
-    currentLevel < 5 ? 5 : currentLevel < 10 ? 10 : currentLevel < 20 ? 20 : currentLevel < 30 ? 30 : null;
-  const currentTierBaseXp = getRequiredXpForLevel(
-    currentLevel >= 30 ? 30 : currentLevel >= 20 ? 20 : currentLevel >= 10 ? 10 : currentLevel >= 5 ? 5 : 1
-  );
-  const nextTierXp = nextTierLevel ? getRequiredXpForLevel(nextTierLevel) : exp;
-  const levelPercent = nextTierLevel
-    ? Math.min(100, Math.max(6, Math.round(((exp - currentTierBaseXp) / Math.max(1, nextTierXp - currentTierBaseXp)) * 100)))
-    : 100;
 
   const defaultPhotoLicense = String((specimen as any)?.default_photo?.license_code || '').toLowerCase();
   const isOpenDefaultPhoto =
@@ -96,19 +55,6 @@ export const ExportCardModal: React.FC<ExportCardModalProps> = ({
         showEnglishNameWithLocal: userStats.showEnglishNameWithLocal,
       })
     : '자연 표본';
-
-  const selectedRecent = recentSpecimens[selectedRecentIndex] || recentSpecimens[0];
-  const selectedRecentImg =
-    selectedRecent?.originalImage ||
-    selectedRecent?.stickerImage ||
-    selectedRecent?.observations?.[0]?.photoUrl ||
-    null;
-  const selectedRecentName = selectedRecent
-    ? formatSpeciesDisplayName(selectedRecent, {
-        language: userStats.language,
-        showEnglishNameWithLocal: userStats.showEnglishNameWithLocal,
-      })
-    : '대표 표본';
 
   const safeHandle = userAccount?.isLoggedIn
     ? `@${userAccount.nickname || (userAccount.email ? userAccount.email.split('@')[0] : userAccount.name) || 'explorer'}`
@@ -145,11 +91,8 @@ export const ExportCardModal: React.FC<ExportCardModalProps> = ({
       handleSave();
       return;
     }
-    const shareTitle = activeMode === 'summary' ? '모아로그 생태 리포트' : `${displayName} · 모아로그`;
-    const shareText =
-      activeMode === 'summary'
-        ? `${levelFullTitle} (Lv.${currentLevel}) · 총 ${collectedCount}종 관찰 기록`
-        : `${displayName} (${specimen?.scientificName || ''}) · ${safeCity} · ${safeDate}`;
+    const shareTitle = `${displayName} · 모아로그`;
+    const shareText = `${displayName} (${specimen?.scientificName || ''}) · ${safeCity} · ${safeDate}`;
 
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
@@ -200,125 +143,8 @@ export const ExportCardModal: React.FC<ExportCardModalProps> = ({
           </button>
         </div>
 
-        {/* ================= [MODE 1] SUMMARY / REPORT SHARE ================= */}
-        {activeMode === 'summary' && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-[#626961]">최근 기록 포커스</span>
-              <div className="inline-flex bg-[#f4f5f4] p-1 rounded-xl text-xs">
-                <button
-                  type="button"
-                  onClick={() => setReportCardFormat('quad')}
-                  className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
-                    reportCardFormat === 'quad' ? 'bg-white text-[#202320] font-bold shadow-2xs' : 'text-[#8c948a] font-semibold'
-                  }`}
-                >
-                  모아보기
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setReportCardFormat('single')}
-                  className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
-                    reportCardFormat === 'single' ? 'bg-white text-[#202320] font-bold shadow-2xs' : 'text-[#8c948a] font-semibold'
-                  }`}
-                >
-                  대표 1종
-                </button>
-              </div>
-            </div>
-
-            {recentSpecimens.length > 0 && (
-              <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-                {recentSpecimens.map((sp, idx) => {
-                  const thumb = sp.originalImage || sp.stickerImage || sp.observations?.[0]?.photoUrl;
-                  const active = selectedRecentIndex === idx;
-                  return (
-                    <button
-                      key={sp.id || idx}
-                      type="button"
-                      onClick={() => setSelectedRecentIndex(idx)}
-                      className={`w-14 h-14 rounded-2xl overflow-hidden shrink-0 border-2 transition-all cursor-pointer ${
-                        active ? 'border-black scale-105' : 'border-transparent opacity-60 hover:opacity-95'
-                      }`}
-                    >
-                      {thumb ? (
-                        <img src={thumb} alt={sp.koreanName} className="w-full h-full object-cover" />
-                      ) : (
-                        <div className="w-full h-full bg-[#f4f5f4] flex items-center justify-center">
-                          <Camera className="w-4 h-4 text-[#8c948a]" />
-                        </div>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Preview Frame */}
-            <div className="bg-[#f4f5f4] rounded-[24px] p-5 flex items-center justify-center">
-              <div className="w-full max-w-[290px] bg-[#1e241b] text-white rounded-[22px] p-4 shadow-xl space-y-3 border border-white/10">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-bold tracking-tight text-white">Moalog</span>
-                  <span className="text-white/60 tabular-nums">
-                    {showShare ? `${safeCity} · ` : ''}Lv.{currentLevel}
-                  </span>
-                </div>
-
-                {recentSpecimens.length === 0 ? (
-                  <div className="aspect-[4/3] rounded-2xl bg-white/5 flex flex-col items-center justify-center text-center p-4">
-                    <Camera className="w-7 h-7 text-[#c4eb43] mb-2" />
-                    <span className="text-xs text-white/70">첫 생물을 포착하면 리포트 카드가 채워져요</span>
-                  </div>
-                ) : reportCardFormat === 'quad' ? (
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {recentSpecimens.map((sp, idx) => {
-                      const img = sp.originalImage || sp.stickerImage || sp.observations?.[0]?.photoUrl;
-                      return (
-                        <div key={sp.id || idx} className="relative aspect-square rounded-xl overflow-hidden bg-white/5">
-                          {img && <img src={img} alt={sp.koreanName} className="w-full h-full object-cover" />}
-                          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent p-1.5">
-                            <p className="text-[10px] font-bold truncate text-white">{sp.koreanName}</p>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="relative aspect-[4/3] rounded-2xl overflow-hidden bg-white/5">
-                    {selectedRecentImg && (
-                      <img src={selectedRecentImg} alt={selectedRecentName} className="w-full h-full object-cover" />
-                    )}
-                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent p-3">
-                      <p className="text-xs font-bold text-white truncate">{selectedRecentName}</p>
-                    </div>
-                  </div>
-                )}
-
-                <div className="bg-white/10 rounded-xl p-2.5 space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-bold text-white truncate">{levelFullTitle}</span>
-                    <span className="text-[#c4eb43] font-bold tabular-nums shrink-0">{collectedCount}종</span>
-                  </div>
-                  <div className="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
-                    <div className="h-full rounded-full bg-[#c4eb43]" style={{ width: `${levelPercent}%` }} />
-                  </div>
-                  <div className="flex items-center justify-between text-[10px] text-white/60 tabular-nums">
-                    <span>뱃지 {unlockedBadgesCount}개</span>
-                    <span>연속 {userStats.streakDays || 0}일</span>
-                  </div>
-                </div>
-
-                {showShare && (
-                  <p className="text-center text-[10px] text-white/55 font-medium">{safeHandle}</p>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ================= [MODE 2] SPECIMEN CARD SHARE (F-01b / F-05b) ================= */}
-        {activeMode === 'specimen' && (
-          <div className="space-y-3.5">
+        {/* ================= SPECIMEN CARD SHARE (F-01b / F-05b) ================= */}
+        <div className="space-y-3.5">
             {/* Segmented: 누끼 | 통이미지 */}
             <div className="grid grid-cols-2 bg-[#f4f5f4] p-1 rounded-2xl">
               <button
@@ -483,8 +309,7 @@ export const ExportCardModal: React.FC<ExportCardModalProps> = ({
                 </button>
               </div>
             )}
-          </div>
-        )}
+        </div>
 
         {/* Bottom CTA Buttons */}
         <div className="grid grid-cols-2 gap-2.5 mt-5">

@@ -117,6 +117,111 @@ function cleanKey(name: string): string {
   return name.replace(/\s*\([^)]*\)/g, '').trim();
 }
 
+const SPECIES_NAME_CACHE_KEY = 'moalog_species_names_v1';
+const runtimeSpeciesNameCache = new Map<string, Partial<Record<SupportedLanguage, string>>>();
+let cacheLoadedFromStorage = false;
+
+function ensureSpeciesNameCacheLoaded() {
+  if (cacheLoadedFromStorage || typeof window === 'undefined') return;
+  cacheLoadedFromStorage = true;
+  try {
+    const raw = localStorage.getItem(SPECIES_NAME_CACHE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      for (const [key, val] of Object.entries(parsed)) {
+        if (val && typeof val === 'object') {
+          runtimeSpeciesNameCache.set(key, val as Partial<Record<SupportedLanguage, string>>);
+        }
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+}
+
+function persistSpeciesNameCache() {
+  if (typeof window === 'undefined') return;
+  try {
+    const obj: Record<string, Partial<Record<SupportedLanguage, string>>> = {};
+    const entries = Array.from(runtimeSpeciesNameCache.entries()).slice(-500);
+    for (const [k, v] of entries) {
+      obj[k] = v;
+    }
+    localStorage.setItem(SPECIES_NAME_CACHE_KEY, JSON.stringify(obj));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function buildSpeciesLookupKeys(specimen: {
+  scientificName?: string;
+  taxonId?: string | number;
+  koreanName?: string;
+}): string[] {
+  const keys: string[] = [];
+  if (specimen.scientificName && specimen.scientificName.trim()) {
+    keys.push(`sci:${specimen.scientificName.trim().toLowerCase().replace(/\s+/g, ' ')}`);
+  }
+  if (specimen.taxonId !== undefined && specimen.taxonId !== null && String(specimen.taxonId).trim()) {
+    keys.push(`tax:${String(specimen.taxonId).trim().toLowerCase()}`);
+  }
+  if (specimen.koreanName && specimen.koreanName.trim()) {
+    keys.push(`ko:${specimen.koreanName.trim().toLowerCase()}`);
+  }
+  return keys;
+}
+
+/**
+ * Register an on-demand localized species name (from iNaturalist/AI/Wikidata) keyed by unified scientificName/taxonId
+ */
+export function registerLocalizedSpeciesName(params: {
+  scientificName?: string;
+  taxonId?: string | number;
+  koreanName?: string;
+  language: SupportedLanguage;
+  name: string;
+}) {
+  const cleanName = typeof params.name === 'string' ? params.name.trim() : '';
+  if (!cleanName) return;
+  ensureSpeciesNameCacheLoaded();
+  const keys = buildSpeciesLookupKeys(params);
+  if (keys.length === 0) return;
+
+  let changed = false;
+  for (const key of keys) {
+    const existing = runtimeSpeciesNameCache.get(key) || {};
+    if (existing[params.language] !== cleanName) {
+      runtimeSpeciesNameCache.set(key, { ...existing, [params.language]: cleanName });
+      changed = true;
+    }
+  }
+  if (changed) {
+    persistSpeciesNameCache();
+  }
+}
+
+export function getCachedLocalizedSpeciesName(
+  specimen: {
+    scientificName?: string;
+    taxonId?: string | number;
+    koreanName?: string;
+    localizedNames?: Partial<Record<SupportedLanguage, string>>;
+  },
+  lang: SupportedLanguage
+): string | undefined {
+  const inline = specimen.localizedNames?.[lang];
+  if (inline && inline.trim()) return inline.trim();
+
+  ensureSpeciesNameCacheLoaded();
+  const keys = buildSpeciesLookupKeys(specimen);
+  for (const key of keys) {
+    const hit = runtimeSpeciesNameCache.get(key)?.[lang];
+    if (hit && hit.trim()) return hit.trim();
+  }
+  return undefined;
+}
+
 /**
  * Find translation record for a specimen
  */
@@ -141,9 +246,13 @@ export function findSpeciesTranslation(name: string): SpeciesNameTranslations | 
 export function getSpeciesEnglishName(specimen: {
   koreanName?: string;
   scientificName?: string;
+  taxonId?: string | number;
   englishName?: string;
+  localizedNames?: Partial<Record<SupportedLanguage, string>>;
 }): string {
   if (specimen.englishName) return specimen.englishName;
+  const cachedEn = getCachedLocalizedSpeciesName(specimen, 'en');
+  if (cachedEn) return cachedEn;
   const tr = findSpeciesTranslation(specimen.koreanName || '');
   if (tr?.en) return tr.en;
   return specimen.scientificName || specimen.koreanName || '';
@@ -153,11 +262,22 @@ export function getSpeciesEnglishName(specimen: {
  * Get localized primary name according to selected language
  */
 export function getSpeciesPrimaryName(
-  specimen: { koreanName?: string; scientificName?: string; englishName?: string },
+  specimen: {
+    koreanName?: string;
+    scientificName?: string;
+    taxonId?: string | number;
+    englishName?: string;
+    localizedNames?: Partial<Record<SupportedLanguage, string>>;
+  },
   lang: SupportedLanguage = 'ko'
 ): string {
   const fallback = specimen.koreanName || specimen.scientificName || '';
-  if (lang === 'ko') return fallback;
+  if (lang === 'ko') {
+    return specimen.localizedNames?.ko || fallback || getCachedLocalizedSpeciesName(specimen, 'ko') || '';
+  }
+
+  const cachedLocalized = getCachedLocalizedSpeciesName(specimen, lang);
+  if (cachedLocalized) return cachedLocalized;
 
   const tr = findSpeciesTranslation(specimen.koreanName || '');
   if (tr && tr[lang]) return tr[lang];
@@ -166,7 +286,7 @@ export function getSpeciesPrimaryName(
     return specimen.englishName || tr?.en || specimen.scientificName || fallback;
   }
 
-  // If translation for this language not found, return English or Korean name
+  // If translation for this language not found yet, return English or Korean name
   return tr?.en || specimen.englishName || fallback;
 }
 
@@ -175,7 +295,13 @@ export function getSpeciesPrimaryName(
  * e.g. "서양민들레 (Common Dandelion)" or "서양민들레" or "Common Dandelion"
  */
 export function formatSpeciesDisplayName(
-  specimen: { koreanName?: string; scientificName?: string; englishName?: string },
+  specimen: {
+    koreanName?: string;
+    scientificName?: string;
+    taxonId?: string | number;
+    englishName?: string;
+    localizedNames?: Partial<Record<SupportedLanguage, string>>;
+  },
   options?: {
     language?: SupportedLanguage;
     showEnglishNameWithLocal?: boolean;

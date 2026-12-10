@@ -3,7 +3,6 @@ import {
   ChevronRight,
   ChevronLeft,
   Check,
-  Share2,
   X,
   Camera,
   Search,
@@ -71,7 +70,6 @@ interface ReportViewProps {
   onOpenQuestModal: () => void;
   onOpenAttendance?: () => void;
   onOpenSubscriptionModal?: (context?: ProUpsellContext) => void;
-  onOpenReportShare?: () => void;
 }
 
 interface DonutSlice {
@@ -181,7 +179,6 @@ export const ReportView: React.FC<ReportViewProps> = ({
   onOpenQuestModal,
   onOpenAttendance,
   onOpenSubscriptionModal,
-  onOpenReportShare,
 }) => {
   const [isPersonaModalOpen, setIsPersonaModalOpen] = useState(false);
   const [selectedBadgeModal, setSelectedBadgeModal] = useState<EvaluatedBadge | null>(null);
@@ -1839,20 +1836,6 @@ export const ReportView: React.FC<ReportViewProps> = ({
           </div>
         )}
       </AnimatePresence>
-
-      {/* Share FAB: strictly hidden for under-14 users */}
-      {showShare && (
-        <div className="fixed bottom-24 right-5 z-40">
-          <button
-            type="button"
-            onClick={onOpenReportShare}
-            className="w-12 h-12 flex items-center justify-center bg-black hover:bg-[#202320] text-white rounded-full shadow-lg transition-all cursor-pointer active:scale-95"
-            title="생태 리포트 카드 공유"
-          >
-            <Share2 className="w-5 h-5" />
-          </button>
-        </div>
-      )}
     </div>
   );
 };

@@ -28,7 +28,7 @@ import {
   RotateCw,
   LockOpen,
 } from 'lucide-react';
-import { Specimen, Observation, UserStats, UserAccount } from '../types';
+import { Specimen, Observation, UserStats, UserAccount, SupportedLanguage } from '../types';
 import { ProUpsellContext } from './SubscriptionModal';
 import { sounds, getFormattedNow, saveDataUrlToDevice } from '../utils/cutoutHelper';
 import {
@@ -41,7 +41,7 @@ import confetti from 'canvas-confetti';
 import { motion, AnimatePresence } from 'motion/react';
 import { SPECIES_ECOLOGY_ENCYCLOPEDIA } from '../data/hotspots';
 import { stripExifFromImageFile } from '../utils/imagePrivacy';
-import { getSpeciesTaxonomyCategoryLabel } from '../utils/speciesNameHelper';
+import { getSpeciesTaxonomyCategoryLabel, registerLocalizedSpeciesName, getSpeciesPrimaryName } from '../utils/speciesNameHelper';
 import {
   getLevelProgress,
   getLevelFromXp,
@@ -145,6 +145,8 @@ const ALBUM_STORAGE_KEY = 'moalog_camera_album';
 
 export interface IdentifiedSpeciesData {
   name: string;
+  englishName?: string;
+  localizedNames?: Partial<Record<SupportedLanguage, string>>;
   scientific: string;
   category: Specimen['category'];
   family: string;
@@ -578,8 +580,9 @@ export const LensView: React.FC<LensViewProps> = ({
             }
           })(),
           (async () => {
+            const reqLang = userStats?.language || 'ko';
             const geoRes = await fetch(
-              `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=14&addressdetails=1`,
+              `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=14&addressdetails=1&accept-language=${encodeURIComponent(reqLang)}`,
               { signal: AbortSignal.timeout(6000) }
             );
             if (!geoRes.ok) return;
@@ -970,6 +973,7 @@ export const LensView: React.FC<LensViewProps> = ({
             lng: liveCoords?.lng,
             timestamp: new Date().toISOString(),
             persona: currentPersona || 'general',
+            language: userStats?.language || 'ko',
           }),
         });
 
@@ -1087,9 +1091,33 @@ export const LensView: React.FC<LensViewProps> = ({
       const finalCat = (finalResult.category || 'plants') as Specimen['category'];
       const finalFamily = cleanFamilyName(finalResult.family || '');
       const finalGenus = finalResult.genus || (finalSci ? finalSci.split(' ')[0] : '');
+      const activeLang = userStats?.language || 'ko';
+      const resolvedLocalizedNames: Partial<Record<SupportedLanguage, string>> = {};
+      if (finalResult.koreanName) resolvedLocalizedNames.ko = finalResult.koreanName;
+      if (finalResult.englishName) resolvedLocalizedNames.en = finalResult.englishName;
+      if (finalResult.localizedName) resolvedLocalizedNames[activeLang] = finalResult.localizedName;
+
+      if (finalResult.localizedName) {
+        registerLocalizedSpeciesName({
+          scientificName: finalSci,
+          koreanName: finalName,
+          language: activeLang,
+          name: finalResult.localizedName,
+        });
+      }
+      if (finalResult.englishName) {
+        registerLocalizedSpeciesName({
+          scientificName: finalSci,
+          koreanName: finalName,
+          language: 'en',
+          name: finalResult.englishName,
+        });
+      }
 
       const identifiedSpecies = createEmptySpeciesData({
         name: finalName,
+        englishName: finalResult.englishName || '',
+        localizedNames: resolvedLocalizedNames,
         scientific: finalSci,
         category: finalCat,
         family: finalFamily,
@@ -1370,8 +1398,11 @@ export const LensView: React.FC<LensViewProps> = ({
     const displayFamily = cleanFamilyName(aiData.family) || '자연생물과';
     const displayGenus = aiData.genus || (displayScientific ? displayScientific.split(' ')[0] : '');
 
+    const normTargetSci = displayScientific.trim().toLowerCase();
     const existingMatch = existingSpecimens.find(
-      (s) => s.koreanName && (s.koreanName === displayName || s.koreanName.includes(displayName))
+      (s) =>
+        (normTargetSci && s.scientificName && s.scientificName.trim().toLowerCase() === normTargetSci) ||
+        (s.koreanName && (s.koreanName === displayName || s.koreanName.includes(displayName)))
     );
     const isNewDiscovery = !existingMatch || !existingMatch.isCollected || existingMatch.isPending;
 
@@ -1428,7 +1459,7 @@ export const LensView: React.FC<LensViewProps> = ({
           name: liveEnv.name,
           city: liveEnv.city,
           district: liveEnv.district,
-          country: '대한민국',
+          country: liveEnv.country || '대한민국',
           environmentType: 'urban_park',
           x: 52,
           y: 56,
@@ -1488,6 +1519,7 @@ export const LensView: React.FC<LensViewProps> = ({
           habitatType: aiData.habitatType || liveEnv.name,
           weather: liveEnv.weather,
           date: targetShot.isAlbum ? uploadDate : getFormattedNow().date,
+          language: userStats?.language || 'ko',
         }),
       });
       if (artRes.ok) {
@@ -1565,6 +1597,11 @@ export const LensView: React.FC<LensViewProps> = ({
       id: existingMatch ? existingMatch.id : `sp-${Date.now()}`,
       number: existingMatch ? existingMatch.number : allocateMonotonicDexNumber(existingSpecimens),
       koreanName: displayName,
+      englishName: aiData.englishName || existingMatch?.englishName,
+      localizedNames: {
+        ...(existingMatch?.localizedNames || {}),
+        ...(aiData.localizedNames || {}),
+      },
       scientificName: displayScientific,
       category: displayCategory,
       family: displayFamily,
@@ -2972,14 +3009,14 @@ export const LensView: React.FC<LensViewProps> = ({
                       })()}
                     </h2>
                     <p className="text-[13px] text-[#8c948a]">
-                      종까지는 확실하지 않아요 · 후보를 고르거나 직접 찾아 주세요
+                      종이 명확하지 않아요 · 유사한 후보를 선택하거나 직접 검색해 주세요
                     </p>
                   </>
                 ) : (
                   <>
                     <h2 className="text-[22px] font-bold text-[#202320] tracking-tight">이 생물이 맞나요?</h2>
                     <p className="text-[13px] text-[#8c948a]">
-                      AI가 추정한 후보예요 · 맞는 종을 골라 주세요
+                      AI가 분석한 추천 후보입니다 · 알맞은 종을 골라 주세요
                     </p>
                   </>
                 )}
@@ -3085,8 +3122,22 @@ export const LensView: React.FC<LensViewProps> = ({
 
               {/* STAGE: Ready (B-10 ①), Manual Confirm (B-10e4), Analyzing (B-10 ①-2) */}
               {resultStage !== 'done' && (() => {
+                const normSci = (activeShot.species.scientific || '').trim().toLowerCase();
                 const isNewDiscovery = !existingSpecimens.some(
-                  (s) => s.isCollected && !s.isPending && s.koreanName === activeShot.species.name
+                  (s) =>
+                    s.isCollected &&
+                    !s.isPending &&
+                    ((normSci && s.scientificName?.trim().toLowerCase() === normSci) ||
+                      s.koreanName === activeShot.species.name)
+                );
+                const localizedShotName = getSpeciesPrimaryName(
+                  {
+                    koreanName: activeShot.species.name,
+                    scientificName: activeShot.species.scientific,
+                    englishName: activeShot.species.englishName,
+                    localizedNames: activeShot.species.localizedNames,
+                  },
+                  userStats?.language
                 );
                 const categoryLabel = getSpeciesTaxonomyCategoryLabel(activeShot.species.category);
                 const cleanFam = cleanFamilyName(activeShot.species.family);
@@ -3108,14 +3159,14 @@ export const LensView: React.FC<LensViewProps> = ({
                         <div className="h-44 sm:h-48 flex items-center justify-center my-2">
                           <img
                             src={activeShot.cutoutUrl || activeShot.imageUrl}
-                            alt={activeShot.species.name || '포착 생물'}
+                            alt={localizedShotName || '포착 생물'}
                             className="max-h-full max-w-[220px] object-contain rounded-2xl"
                           />
                         </div>
 
                         <div className="text-center space-y-1.5 pt-2">
                           <h2 className="text-[26px] font-bold text-[#202320] tracking-tight">
-                            {activeShot.species.name || '자연 생물'}
+                            {localizedShotName || '자연 생물'}
                           </h2>
                           {subtitleLine && (
                             <p className="text-[13px] text-[#8c948a]">{subtitleLine}</p>
@@ -3171,7 +3222,7 @@ export const LensView: React.FC<LensViewProps> = ({
                         <div className="w-full p-4 rounded-2xl border-2 border-[#c4eb43] bg-white flex items-center justify-between gap-3">
                           <div className="min-w-0 text-left">
                             <p className="text-[15px] font-bold text-[#202320] truncate">
-                              {activeShot.species.name || '자연 생물'}
+                              {localizedShotName || '자연 생물'}
                             </p>
                             <p className="text-[12px] text-[#8c948a] truncate">
                               {[activeShot.species.scientific, cleanFam].filter(Boolean).join(' · ') || categoryLabel}
@@ -3226,14 +3277,14 @@ export const LensView: React.FC<LensViewProps> = ({
                       <div className="h-44 sm:h-48 flex items-center justify-center">
                         <img
                           src={activeShot.cutoutUrl || activeShot.imageUrl}
-                          alt={activeShot.species.name || '포착 생물'}
+                          alt={localizedShotName || '포착 생물'}
                           className="max-h-full max-w-[220px] object-contain rounded-2xl"
                         />
                       </div>
 
                       <div className="space-y-1.5">
                         <h2 className="text-[26px] font-bold text-[#202320] tracking-tight">
-                          {activeShot.species.name || '자연 생물'}
+                          {localizedShotName || '자연 생물'}
                         </h2>
                         {subtitleLine && (
                           <p className="text-[13px] text-[#8c948a]">{subtitleLine}</p>
@@ -3268,7 +3319,17 @@ export const LensView: React.FC<LensViewProps> = ({
               {/* STAGE 3: Done (B-10 ② / ③ XP 차오름) */}
               {resultStage === 'done' && (() => {
                 const sp = registeredSpecimen;
-                const name = sp?.koreanName || activeShot.species.name;
+                const name = sp
+                  ? getSpeciesPrimaryName(sp, userStats?.language)
+                  : getSpeciesPrimaryName(
+                      {
+                        koreanName: activeShot.species.name,
+                        scientificName: activeShot.species.scientific,
+                        englishName: activeShot.species.englishName,
+                        localizedNames: activeShot.species.localizedNames,
+                      },
+                      userStats?.language
+                    );
                 const sci = sp?.scientificName || activeShot.species.scientific;
                 const fam = cleanFamilyName(sp?.family || activeShot.species.family || '자연생물과');
                 const catLabel = getSpeciesTaxonomyCategoryLabel(sp?.category || activeShot.species.category);

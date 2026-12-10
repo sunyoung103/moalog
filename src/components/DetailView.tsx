@@ -2,7 +2,7 @@ import React, { useState, useRef, useMemo } from 'react';
 import { Specimen, Observation, SpeciesEcologyDetail, UserStats, UserAccount } from '../types';
 import { getApiSource, getIdentificationSourceMetadata, API_SOURCES } from '../utils/apiSources';
 import { isValidEcologyDetail, isSpecimenDataMatch, validateSpecimenEcologyData, isMeaningfulContent } from '../utils/validation';
-import { getSpeciesPrimaryName, getSpeciesEnglishName, formatSpeciesDisplayName, getLocalizedEcologyText } from '../utils/speciesNameHelper';
+import { getSpeciesPrimaryName, getSpeciesEnglishName, formatSpeciesDisplayName, getLocalizedEcologyText, registerLocalizedSpeciesName } from '../utils/speciesNameHelper';
 import { buildTaxonomySteps } from '../utils/taxonomyRanks';
 import {
   MapPin,
@@ -176,6 +176,8 @@ interface DetailViewProps {
   onOpenLens?: () => void;
   onOpenExportCard?: (specimen: Specimen) => void;
   onOpenSubscriptionModal?: (context?: ProUpsellContext) => void;
+  onUpdateStats?: (patch: Partial<UserStats>) => void;
+  onUpdateAccount?: (patch: Partial<UserAccount>) => void;
 }
 
 export const DetailView: React.FC<DetailViewProps> = ({
@@ -193,6 +195,8 @@ export const DetailView: React.FC<DetailViewProps> = ({
   onOpenLens,
   onOpenExportCard,
   onOpenSubscriptionModal,
+  onUpdateStats,
+  onUpdateAccount,
 }) => {
   // Photo selection carousel index
   const [selectedObservationIndex, setSelectedObservationIndex] = useState(0);
@@ -651,6 +655,30 @@ export const DetailView: React.FC<DetailViewProps> = ({
             ? { ...chosen, default_photo: undefined }
             : chosen;
           setInatData(sanitizedTaxon);
+          if (sanitizedTaxon?.preferred_common_name) {
+            registerLocalizedSpeciesName({
+              scientificName: sanitizedTaxon.name || specimen.scientificName,
+              taxonId: sanitizedTaxon.id || specimen.taxonId,
+              koreanName: specimen.koreanName,
+              language: lang,
+              name: sanitizedTaxon.preferred_common_name,
+            });
+            if (
+              onUpdateSpecimen &&
+              specimen.localizedNames?.[lang] !== sanitizedTaxon.preferred_common_name
+            ) {
+              onUpdateSpecimen({
+                ...specimen,
+                ...(lang === 'en' && !specimen.englishName
+                  ? { englishName: sanitizedTaxon.preferred_common_name }
+                  : {}),
+                localizedNames: {
+                  ...(specimen.localizedNames || {}),
+                  [lang]: sanitizedTaxon.preferred_common_name,
+                },
+              });
+            }
+          }
           if (!sanitizedTaxon?.id) {
             setIsHistogramSettled(true);
           }
@@ -707,7 +735,8 @@ export const DetailView: React.FC<DetailViewProps> = ({
 
   // Fetch Category-aware Live Ecology Encyclopedia & Observation Tips API
   React.useEffect(() => {
-    const cacheKey = `${(specimen.koreanName || '').trim().toLowerCase()}_${(specimen.scientificName || '').trim().toLowerCase()}_${specimen.category}_${currentPersona}`;
+    const reqLang = userStats?.language || 'ko';
+    const cacheKey = `${reqLang}_${(specimen.koreanName || '').trim().toLowerCase()}_${(specimen.scientificName || '').trim().toLowerCase()}_${specimen.category}_${currentPersona}`;
     if (clientEcologyDetailsCache.has(cacheKey)) {
       const cached = clientEcologyDetailsCache.get(cacheKey);
       if (validateSpecimenEcologyData(cached, specimen)) {
@@ -733,6 +762,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
         category: specimen.category,
         family: specimen.family || '',
         persona: currentPersona,
+        language: reqLang,
       }),
     })
       .then(async (res) => {
@@ -759,6 +789,25 @@ export const DetailView: React.FC<DetailViewProps> = ({
             if (isAiSource) {
               clientEcologyDetailsCache.set(cacheKey, validatedData);
             }
+            const resolvedLocalized = (resData.data as any).localizedName;
+            if (typeof resolvedLocalized === 'string' && resolvedLocalized.trim()) {
+              registerLocalizedSpeciesName({
+                scientificName: validatedData.scientificName || specimen.scientificName,
+                taxonId: validatedData.taxonId || specimen.taxonId,
+                koreanName: specimen.koreanName,
+                language: reqLang,
+                name: resolvedLocalized.trim(),
+              });
+            }
+            if (typeof validatedData.englishName === 'string' && validatedData.englishName.trim()) {
+              registerLocalizedSpeciesName({
+                scientificName: validatedData.scientificName || specimen.scientificName,
+                taxonId: validatedData.taxonId || specimen.taxonId,
+                koreanName: specimen.koreanName,
+                language: 'en',
+                name: validatedData.englishName.trim(),
+              });
+            }
             setIsEcologyDetailAi(isAiSource);
             setLiveEcologyDetail(validatedData);
             if (onUpdateSpecimen && isAiSource && !specimen.isDataValidated) {
@@ -781,7 +830,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [specimen.id, specimen.taxonId, specimen.koreanName, specimen.scientificName, specimen.category, currentPersona]);
+  }, [specimen.id, specimen.taxonId, specimen.koreanName, specimen.scientificName, specimen.category, currentPersona, userStats?.language]);
 
   // Fetch real iNaturalist phenology monthly histogram & ancestors taxonomy chain when inatData is available
   React.useEffect(() => {
@@ -1076,6 +1125,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
             habitatType: activeObs?.detectedHabitatName || specimen.habitatType || '',
             weather: activeObs?.weather || '',
             date: activeObs?.date || '',
+            language: userStats?.language || 'ko',
           }),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -1106,6 +1156,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
     specimen.scientificName,
     selectedObservationIndex,
     photoArtRetryTick,
+    userStats?.language,
   ]);
 
   // Calculate unique Composition Art Score for THIS specific observation
@@ -1813,7 +1864,8 @@ export const DetailView: React.FC<DetailViewProps> = ({
       currentActivityLevel,
     } = observationSeasonStats;
 
-    const cacheKey = `${speciesKeyName}_${(specimen.scientificName || '').trim().toLowerCase()}_${specimen.category}_${peakMonthNum}_${currentMonthNum}_${currentActivityLevel}_${activeMonths.join(',')}`;
+    const reqLang = userStats?.language || 'ko';
+    const cacheKey = `${reqLang}_${speciesKeyName}_${(specimen.scientificName || '').trim().toLowerCase()}_${specimen.category}_${peakMonthNum}_${currentMonthNum}_${currentActivityLevel}_${activeMonths.join(',')}`;
     if (clientSeasonHeadlineCache.has(cacheKey)) {
       setLiveSeasonHeadline(clientSeasonHeadlineCache.get(cacheKey)!);
       return;
@@ -1833,6 +1885,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
         currentMonth: currentMonthNum,
         currentActivityLevel,
         totalObservations: totalHistObs,
+        language: reqLang,
       }),
     })
       .then(async (res) => {
@@ -1864,6 +1917,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
     specimen.category,
     ecoDetail?.seasonality,
     observationSeasonStats,
+    userStats?.language,
   ]);
 
   // Helper to scroll to section smoothly
@@ -3773,59 +3827,56 @@ export const DetailView: React.FC<DetailViewProps> = ({
             )}
 
           {/* Floating Bottom-Right Dr. Moa Graduation-Cap FAB & Tooltip (C-05t / C-06) */}
-          {!getUnder14DesignFlags(userAccount).under14 && (
-            <div className="fixed bottom-6 right-5 sm:right-[calc(50%-236px)] z-40 flex items-center gap-2.5">
-              <AnimatePresence>
-                {showDrMoaTooltip && (
-                  <motion.button
-                    type="button"
-                    initial={{ opacity: 0, x: 8 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: 8 }}
-                    onClick={() => {
-                      dismissDrMoaTooltip();
-                      setIsAiChatOpen(true);
-                    }}
-                    className="relative bg-[#323632]/95 text-white text-[12px] font-medium px-3.5 py-2 rounded-[12px] shadow-xl text-center leading-snug cursor-pointer whitespace-nowrap"
-                  >
-                    <span className="block">더 궁금한 건</span>
-                    <span className="block">척척박사님께 여쭤봐요!</span>
-                    <span className="absolute top-1/2 -right-1 -translate-y-1/2 w-2.5 h-2.5 bg-[#323632] rotate-45 rounded-[1px]" />
-                  </motion.button>
-                )}
-              </AnimatePresence>
+          <div className="fixed bottom-6 right-5 sm:right-[calc(50%-236px)] z-40 flex items-center gap-2.5">
+            <AnimatePresence>
+              {showDrMoaTooltip && (
+                <motion.button
+                  type="button"
+                  initial={{ opacity: 0, x: 8 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: 8 }}
+                  onClick={() => {
+                    dismissDrMoaTooltip();
+                    setIsAiChatOpen(true);
+                  }}
+                  className="relative bg-[#323632]/95 text-white text-[12px] font-medium px-3.5 py-2 rounded-[12px] shadow-xl text-center leading-snug cursor-pointer whitespace-nowrap"
+                >
+                  <span className="block">더 궁금한 건</span>
+                  <span className="block">척척박사님께 여쭤봐요!</span>
+                  <span className="absolute top-1/2 -right-1 -translate-y-1/2 w-2.5 h-2.5 bg-[#323632] rotate-45 rounded-[1px]" />
+                </motion.button>
+              )}
+            </AnimatePresence>
 
-              <button
-                type="button"
-                onClick={() => {
-                  dismissDrMoaTooltip();
-                  if (userStats?.isProUser) triggerQuestEvent('ask_dr_moa');
-                  setIsAiChatOpen(true);
-                }}
-                className="w-13 h-13 rounded-full bg-white border border-[#eceeed] shadow-[0_6px_22px_rgba(0,0,0,0.12)] hover:scale-105 active:scale-95 transition-transform flex items-center justify-center cursor-pointer"
-                aria-label="척척박사에게 물어보기"
-                title="척척박사에게 물어보기"
-              >
-                <svg viewBox="0 0 28 28" className="w-7 h-7" fill="none">
-                  <path
-                    d="M14 5L3 10.5L14 16L25 10.5L14 5Z"
-                    fill="#181a18"
-                  />
-                  <path
-                    d="M7.5 13.5V18.8C7.5 20.5 10.4 22 14 22C17.6 22 20.5 20.5 20.5 18.8V13.5L14 16.8L7.5 13.5Z"
-                    fill="#181a18"
-                  />
-                  <path
-                    d="M23.5 11.2V17"
-                    stroke="#a3e635"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                  />
-                  <circle cx="23.5" cy="18" r="1.4" fill="#a3e635" />
-                </svg>
-              </button>
-            </div>
-          )}
+            <button
+              type="button"
+              onClick={() => {
+                dismissDrMoaTooltip();
+                setIsAiChatOpen(true);
+              }}
+              className="w-13 h-13 rounded-full bg-white border border-[#eceeed] shadow-[0_6px_22px_rgba(0,0,0,0.12)] hover:scale-105 active:scale-95 transition-transform flex items-center justify-center cursor-pointer"
+              aria-label="척척박사에게 물어보기"
+              title="척척박사에게 물어보기"
+            >
+              <svg viewBox="0 0 28 28" className="w-7 h-7" fill="none">
+                <path
+                  d="M14 5L3 10.5L14 16L25 10.5L14 5Z"
+                  fill="#181a18"
+                />
+                <path
+                  d="M7.5 13.5V18.8C7.5 20.5 10.4 22 14 22C17.6 22 20.5 20.5 20.5 18.8V13.5L14 16.8L7.5 13.5Z"
+                  fill="#181a18"
+                />
+                <path
+                  d="M23.5 11.2V17"
+                  stroke="#a3e635"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                />
+                <circle cx="23.5" cy="18" r="1.4" fill="#a3e635" />
+              </svg>
+            </button>
+          </div>
         </div>
       </motion.div>
 
@@ -3857,6 +3908,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
         onClose={() => setIsDiscoveryLocationOpen(false)}
         specimen={specimen}
         activeObsIndex={selectedObservationIndex}
+        language={userStats?.language}
         onSaveLocation={(nextCoord) => {
           if (onUpdateSpecimen) {
             const updatedObs = displayObservations.map((obs, idx) =>
@@ -3887,6 +3939,7 @@ export const DetailView: React.FC<DetailViewProps> = ({
           specimen={{ ...specimen, observations: displayObservations }}
           activeObsIndex={selectedObservationIndex}
           initialTab={editInitialTab}
+          language={userStats?.language}
           onClose={() => setIsEditModalOpen(false)}
           onSave={(updated) => {
             const prevMemo = specimen.observations?.[selectedObservationIndex]?.memo || '';
@@ -3916,13 +3969,21 @@ export const DetailView: React.FC<DetailViewProps> = ({
         />
       )}
 
-      {/* AI Chatbot Modal */}
+      {/* AI Chatbot Modal (F-4 척척박사) */}
       {isAiChatOpen && (
         <AiChatbotModal
           specimen={specimen}
           ecoDetail={ecoDetail}
           userStats={userStats}
           userAccount={userAccount}
+          gbifUsageKey={gbifData?.usageKey}
+          inatTaxonId={inatData?.id}
+          onUpdateStats={onUpdateStats}
+          onUpdateAccount={onUpdateAccount}
+          onOpenEncyclopedia={() => setIsPhotoReviewMode(false)}
+          onAskedQuestion={() => {
+            if (userStats?.isProUser) triggerQuestEvent('ask_dr_moa');
+          }}
           onClose={() => setIsAiChatOpen(false)}
           onOpenSubscriptionModal={(ctx) => {
             setIsAiChatOpen(false);
@@ -4332,7 +4393,6 @@ export const DetailView: React.FC<DetailViewProps> = ({
         specimens={allSpecimens && allSpecimens.length > 0 ? allSpecimens : [specimen]}
         userStats={userStats}
         userAccount={userAccount}
-        initialMode="specimen"
       />
 
       {/* G-03d Data Sources & Licensing Modal (with live active sources for this specimen) */}

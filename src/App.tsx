@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Specimen, UserStats, Observation, NaturalistPersona, UserAccount, CommunityMemo } from './types';
 import { INITIAL_SPECIMENS } from './data/defaultSpecimens';
 import { NATURALIST_PERSONAS } from './data/hotspots';
-import { MAP_COMMUNITY_STORAGE_KEYS, isSpecimenProtected } from './data/communityMapData';
+import { MAP_COMMUNITY_STORAGE_KEYS, isSpecimenProtected, BioBlitzCenter } from './data/communityMapData';
 import {
   evaluateExplorerBadges,
   EvaluatedBadge,
@@ -83,6 +83,7 @@ const DEFAULT_USER_STATS: UserStats = {
   },
   badges: [],
   exp: 0,
+  aiAssistantEnabled: true,
 };
 
 const DEFAULT_USER_ACCOUNT: UserAccount = {
@@ -198,11 +199,10 @@ export default function App() {
   );
   const [isGlobalExportCardOpen, setIsGlobalExportCardOpen] = useState(false);
   const [globalExportSpecimen, setGlobalExportSpecimen] = useState<Specimen | null>(null);
-  const [globalExportMode, setGlobalExportMode] = useState<'specimen' | 'summary'>('specimen');
 
-  const handleOpenExportCard = (sp?: Specimen, mode?: 'specimen' | 'summary') => {
-    setGlobalExportSpecimen(sp || null);
-    setGlobalExportMode(mode || (sp ? 'specimen' : 'summary'));
+  const handleOpenExportCard = (sp?: Specimen) => {
+    if (!sp) return;
+    setGlobalExportSpecimen(sp);
     setIsGlobalExportCardOpen(true);
   };
 
@@ -220,6 +220,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [taxonomyFilter, setTaxonomyFilter] = useState<string | null>(null);
   const [isArchiveSearchModalOpen, setIsArchiveSearchModalOpen] = useState(false);
+  const [pendingMapHotspot, setPendingMapHotspot] = useState<BioBlitzCenter | null>(null);
 
   // Notifications & micro interactions
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -917,11 +918,13 @@ export default function App() {
       const isUnder14Signup = Boolean(payload.account?.isUnder14 || payload.account?.ageGroup === 'under14');
       const appliedRef = !isUnder14Signup ? payload.appliedReferralCode?.trim() : '';
       const myReferralCode = generateReferralCode(payload.account);
+      const chosenPlan = !isUnder14Signup ? payload.selectedPlan : undefined;
       setUserStats((prev) => ({
         ...prev,
-        isProUser: false,
-        planType: 'free',
-        freeScans: 10,
+        isProUser: Boolean(chosenPlan),
+        planType: chosenPlan || 'free',
+        subscribedAt: chosenPlan ? new Date().toISOString() : undefined,
+        freeScans: chosenPlan ? 9999 : 10,
         exp: 0,
         badges: [],
         persona: nextPersona,
@@ -1205,6 +1208,8 @@ export default function App() {
             onOpenPrivacySettings={() => openMyPageWithSubPage('privacy')}
             openMapSettingsNonce={openMapSettingsNonce}
             onConsumeOpenMapSettings={() => setOpenMapSettingsNonce(0)}
+            pendingHotspotToFocus={pendingMapHotspot}
+            onConsumePendingHotspot={() => setPendingMapHotspot(null)}
             onShowToast={showToast}
           />
         )}
@@ -1240,6 +1245,8 @@ export default function App() {
           onDeleteSpecimen={handleDeleteSpecimen}
           onDeleteObservation={handleDeleteObservation}
           onOpenExportCard={handleOpenExportCard}
+          onUpdateStats={(patch) => setUserStats((prev) => ({ ...prev, ...patch }))}
+          onUpdateAccount={(patch) => setUserAccount((prev) => ({ ...prev, ...patch }))}
           onOpenSubscriptionModal={(ctx) => openSubscriptionModal(ctx || 'general', selectedSpecimen)}
           onOpenLens={() => {
             setSelectedSpecimen(null);
@@ -1369,7 +1376,7 @@ export default function App() {
         />
       )}
 
-      {/* Samsung Health Style Glassmorphism Eco Card Modal */}
+      {/* Specimen Photo Card Modal */}
       <ExportCardModal
         isOpen={isGlobalExportCardOpen}
         onClose={() => setIsGlobalExportCardOpen(false)}
@@ -1377,7 +1384,6 @@ export default function App() {
         specimens={specimens}
         userStats={userStats}
         userAccount={userAccount}
-        initialMode={globalExportMode}
         onShowToast={showToast}
       />
 
@@ -1389,6 +1395,11 @@ export default function App() {
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         onSelectSpecimen={(sp) => setSelectedSpecimen(sp)}
+        onSelectPlace={(place) => {
+          setPendingMapHotspot(place);
+          setCurrentTab('map');
+        }}
+        onOpenHotspots={() => setIsHotspotsOpen(true)}
       />
 
       {/* Explorer Quest & Level Modal */}

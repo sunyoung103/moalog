@@ -70,6 +70,8 @@ import {
   Copy,
   BookOpen,
   Loader2,
+  Lock,
+  Info,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { HorizontalScrollStrip } from './HorizontalScrollStrip';
@@ -342,175 +344,214 @@ export interface ClusterAreaGroup {
 interface ClusterRecordsModalProps {
   cluster: ClusterAreaGroup | null;
   anchorPoint?: { x: number; y: number; width: number; height: number } | null;
+  userCenter?: { lat: number; lng: number } | null;
+  unitSystem?: 'metric' | 'imperial';
+  under14?: boolean;
   onClose: () => void;
   onSelectMemo: (memo: CommunityMemo) => void;
   onSelectSpecimen: (specimen: Specimen) => void;
   onSelectPublicEntry?: (entry: PublicSpecimenEntry) => void;
 }
 
+function calcClusterDistKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
 export const ClusterRecordsModal: React.FC<ClusterRecordsModalProps> = ({
   cluster,
   anchorPoint,
+  userCenter,
+  unitSystem = 'metric',
+  under14 = false,
   onClose,
   onSelectMemo,
   onSelectSpecimen,
 }) => {
   if (!cluster) return null;
 
-  const totalCount = cluster.memos.length + cluster.specimens.length;
-
-  const popoverWidth = 244;
+  const popoverWidth = 268;
   const hasAnchor = Boolean(anchorPoint && anchorPoint.width > 0 && anchorPoint.height > 0);
-  const placeBelow = hasAnchor ? anchorPoint!.y < 260 : false;
+  const placeBelow = hasAnchor ? anchorPoint!.y < 280 : false;
   const boxLeft = hasAnchor
     ? Math.min(
-        Math.max(12, anchorPoint!.x - popoverWidth / 2),
-        Math.max(12, anchorPoint!.width - popoverWidth - 12)
+        Math.max(14, anchorPoint!.x - popoverWidth / 2),
+        Math.max(14, anchorPoint!.width - popoverWidth - 14)
       )
     : undefined;
-  const arrowLeft = hasAnchor && boxLeft !== undefined
-    ? Math.min(Math.max(16, anchorPoint!.x - boxLeft - 6), popoverWidth - 28)
-    : popoverWidth / 2 - 6;
 
   const positionStyle: React.CSSProperties = hasAnchor
     ? {
         width: popoverWidth,
         left: boxLeft,
         ...(placeBelow
-          ? { top: Math.min(anchorPoint!.y + 26, Math.max(120, anchorPoint!.height - 190)) }
-          : { bottom: Math.max(114, anchorPoint!.height - anchorPoint!.y + 26) }),
+          ? { top: Math.min(anchorPoint!.y + 24, Math.max(112, anchorPoint!.height - 230)) }
+          : { bottom: Math.max(120, anchorPoint!.height - anchorPoint!.y + 24) }),
       }
     : {
         width: popoverWidth,
         left: '50%',
         top: '50%',
-        transform: 'translate(-50%, -62%)',
+        transform: 'translate(-50%, -56%)',
       };
+
+  const formatItemDistance = (lat: number, lng: number, protectedFlag: boolean, regionOrPlace: string) => {
+    if (protectedFlag) return regionOrPlace || '대략적인 위치';
+    if (userCenter) {
+      return formatDistanceForUser(
+        calcClusterDistKm(userCenter.lat, userCenter.lng, lat, lng),
+        unitSystem === 'imperial' ? 'imperial' : 'metric'
+      );
+    }
+    return regionOrPlace;
+  };
 
   return (
     <AnimatePresence>
-      <motion.div
-        key={cluster.id}
-        initial={{ opacity: 0, y: placeBelow ? -6 : 6, scale: 0.96 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={{ opacity: 0, y: placeBelow ? -6 : 6, scale: 0.96 }}
-        transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-        style={positionStyle}
-        className="absolute z-30 pointer-events-auto"
-      >
-        <div className="relative bg-white rounded-2xl shadow-xl border border-[#e6e9e5] overflow-hidden flex flex-col">
-          {/* Minimal Header */}
-          <div className="px-3 py-1.5 border-b border-[#f2f3f2] flex items-center justify-between gap-2">
-            <span className="text-[12px] font-bold text-[#202320] tabular-nums">
-              {totalCount}개 기록
-            </span>
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-11 h-11 -mr-1.5 rounded-full hover:bg-[#f4f5f4] flex items-center justify-center text-[#8c948a] hover:text-[#202320] cursor-pointer"
-              aria-label="닫기"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+      <div className="fixed inset-0 z-30 pointer-events-auto" onClick={onClose}>
+        <motion.div
+          key={cluster.id}
+          initial={{ opacity: 0, y: placeBelow ? -6 : 6, scale: 0.96 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: placeBelow ? -6 : 6, scale: 0.96 }}
+          transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+          style={positionStyle}
+          onClick={(e) => e.stopPropagation()}
+          className="absolute pointer-events-auto"
+        >
+          <div className="bg-white rounded-[20px] shadow-[0_12px_32px_rgba(0,0,0,0.16)] border border-black/[0.06] overflow-hidden">
+            <div className="max-h-[296px] overflow-y-auto overscroll-contain divide-y divide-[#f2f3f2] scrollbar-thin">
+              {cluster.specimens.map((sp) => {
+                const obsPhotos = Array.from(
+                  new Set(
+                    [
+                      sp.originalImage,
+                      sp.stickerImage,
+                      ...(sp.observations?.map((o) => o.photoUrl).filter(Boolean) || []),
+                    ].filter(Boolean) as string[]
+                  )
+                );
+                const thumb = obsPhotos[0] || '';
+                const hasMultiPhotos = obsPhotos.length > 1;
+                const catLabel = getSpeciesTaxonomyCategoryLabel(sp.category);
+                const protectedSp = isSpecimenProtected(sp);
+                const locLabel =
+                  typeof sp.locationCoord?.lat === 'number' && typeof sp.locationCoord?.lng === 'number'
+                    ? formatItemDistance(
+                        sp.locationCoord.lat,
+                        sp.locationCoord.lng,
+                        protectedSp,
+                        sp.locationCoord?.city || sp.locationCoord?.name || '대략적인 위치'
+                      )
+                    : sp.locationCoord?.city || sp.locationCoord?.name || '';
 
-          {/* Compact Unpacked List */}
-          <div className="max-h-[192px] overflow-y-auto overscroll-contain divide-y divide-[#f3f4f3] scrollbar-thin">
-            {cluster.specimens.map((sp) => {
-              const thumb = sp.originalImage || sp.stickerImage || sp.observations?.[0]?.photoUrl || '';
-              return (
-                <button
-                  key={`cluster-sp-${sp.id}`}
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onSelectSpecimen(sp);
-                  }}
-                  className="w-full min-h-[44px] px-3 py-2 hover:bg-[#fafbfa] flex items-center gap-2.5 text-left cursor-pointer transition-colors"
-                >
-                  <div className="w-8 h-8 rounded-lg bg-[#f4f5f4] overflow-hidden shrink-0 flex items-center justify-center">
-                    {thumb ? (
-                      <img
-                        src={thumb}
-                        alt={sp.koreanName}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <Camera className="w-3.5 h-3.5 text-[#8c948a]" />
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1">
-                      <span className="text-[13px] font-bold text-[#202320] truncate">
-                        {sp.koreanName}
-                      </span>
-                      {isSpecimenProtected(sp) && (
-                        <span className="text-[11px] shrink-0" aria-label="보호종">
-                          🛡️
+                return (
+                  <button
+                    key={`cluster-sp-${sp.id}`}
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onSelectSpecimen(sp);
+                    }}
+                    className="w-full min-h-[56px] px-3.5 py-2.5 hover:bg-[#fafbfa] flex items-center gap-3 text-left cursor-pointer transition-colors"
+                  >
+                    <div className="relative w-11 h-11 rounded-[10px] bg-[#f4f5f4] overflow-hidden shrink-0 flex items-center justify-center">
+                      {thumb ? (
+                        <img
+                          src={thumb}
+                          alt={sp.koreanName}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Camera className="w-4 h-4 text-[#8c948a]" />
+                      )}
+                      {hasMultiPhotos && (
+                        <span className="absolute bottom-1 right-1 w-4 h-4 rounded-full bg-black/65 text-white flex items-center justify-center">
+                          <Copy className="w-2.5 h-2.5" />
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] text-[#8c948a] truncate">내 도감</p>
-                  </div>
-                  <ChevronRight className="w-3.5 h-3.5 text-[#c2c7c0] shrink-0" />
-                </button>
-              );
-            })}
-
-            {cluster.memos.map((memo) => (
-              <button
-                key={`cluster-m-${memo.id}`}
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onSelectMemo(memo);
-                }}
-                className="w-full min-h-[44px] px-3 py-2 hover:bg-[#fafbfa] flex items-center gap-2.5 text-left cursor-pointer transition-colors"
-              >
-                <div className="w-8 h-8 rounded-lg bg-[#f4f5f4] overflow-hidden shrink-0 flex items-center justify-center">
-                  {memo.photoUrl ? (
-                    <img
-                      src={memo.photoUrl}
-                      alt={memo.speciesKoreanName}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <Camera className="w-3.5 h-3.5 text-[#8c948a]" />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1">
-                    <span className="text-[13px] font-bold text-[#202320] truncate">
-                      {memo.speciesKoreanName}
-                    </span>
-                    {memo.isProtectedSpecies && (
-                      <span className="text-[11px] shrink-0" aria-label="보호종">
-                        🛡️
+                    <div className="min-w-0 flex-1">
+                      <span className="block text-[14.5px] font-bold text-[#202320] truncate leading-tight">
+                        {sp.koreanName}
                       </span>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-[#8c948a] truncate">메모 · {memo.authorName}</p>
-                </div>
-                <ChevronRight className="w-3.5 h-3.5 text-[#c2c7c0] shrink-0" />
-              </button>
-            ))}
-          </div>
-        </div>
+                      <p className="text-[12px] text-[#8c948a] truncate mt-0.5 tabular-nums">
+                        {catLabel} · 내 도감{locLabel ? ` · ${locLabel}` : ''}
+                      </p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#b5bab3] shrink-0" />
+                  </button>
+                );
+              })}
 
-        {/* Pin Pointer Caret */}
-        {hasAnchor && (
-          <div
-            style={{ left: arrowLeft }}
-            className={`absolute w-3 h-3 bg-white border-[#e6e9e5] rotate-45 ${
-              placeBelow
-                ? '-top-1.5 border-l border-t'
-                : '-bottom-1.5 border-r border-b shadow-sm'
-            }`}
-          />
-        )}
-      </motion.div>
+              {cluster.memos.map((memo) => {
+                const catLabel = memo.category ? getSpeciesTaxonomyCategoryLabel(memo.category) : '생물';
+                const isPrivate = memo.visibility === 'private';
+                const distOrLoc = formatItemDistance(
+                  memo.lat,
+                  memo.lng,
+                  memo.isProtectedSpecies,
+                  memo.isProtectedSpecies ? '대략적인 위치' : memo.placeName
+                );
+                const subtitle = isPrivate
+                  ? `${catLabel}${distOrLoc ? ` · ${distOrLoc}` : ''}`
+                  : under14
+                  ? `${catLabel} · ${memo.authorId === 'me' ? '내 메모' : '탐험 메모'}${distOrLoc ? ` · ${distOrLoc}` : ''}`
+                  : `${catLabel} · ${memo.authorName}${distOrLoc ? ` · ${distOrLoc}` : ''}`;
+
+                return (
+                  <button
+                    key={`cluster-m-${memo.id}`}
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onSelectMemo(memo);
+                    }}
+                    className="w-full min-h-[56px] px-3.5 py-2.5 hover:bg-[#fafbfa] flex items-center gap-3 text-left cursor-pointer transition-colors"
+                  >
+                    <div className="relative w-11 h-11 rounded-[10px] bg-[#f4f5f4] overflow-hidden shrink-0 flex items-center justify-center">
+                      {memo.photoUrl ? (
+                        <img
+                          src={memo.photoUrl}
+                          alt={memo.speciesKoreanName}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Camera className="w-4 h-4 text-[#8c948a]" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <span className="block text-[14.5px] font-bold text-[#202320] truncate leading-tight">
+                        {memo.speciesKoreanName}
+                      </span>
+                      <p className="text-[12px] text-[#8c948a] truncate mt-0.5 flex items-center gap-1 tabular-nums">
+                        {isPrivate && (
+                          <>
+                            <Lock className="w-3 h-3 text-[#626961] shrink-0" />
+                            <span className="text-[#626961] font-medium shrink-0">나만 보기 ·</span>
+                          </>
+                        )}
+                        <span className="truncate">{subtitle}</span>
+                      </p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#b5bab3] shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </motion.div>
+      </div>
     </AnimatePresence>
   );
 };
@@ -3838,7 +3879,7 @@ export const FavoritesModal: React.FC<FavoritesModalProps> = ({
                         </div>
                       </button>
                       <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-xs text-[#8c948a] tabular-nums">2시간 전</span>
+                        <span className="text-xs text-[#8c948a] tabular-nums">{memo.createdAt}</span>
                         <button
                           type="button"
                           onClick={() => onRemoveBookmarkMemo(memo.id)}
@@ -5110,10 +5151,19 @@ export const MapMenuDrawerModal: React.FC<MapMenuDrawerModalProps> = ({
 }) => {
   if (!isOpen) return null;
 
-  const { communityActive, rankingActive } = getAppFeatureFlags(userAccount);
+  const { under14, communityActive, rankingActive } = getAppFeatureFlags(userAccount);
   const myExp = Math.max(userStats?.exp || 0, collectedCount * NEW_SPECIES_XP_REWARD);
   const myLevel = getLevelFromXp(myExp);
   const myTitle = getTitleAdjectiveForLevel(myLevel);
+
+  const personaCategoryIcon =
+    userStats?.persona === 'birder'
+      ? '🐦'
+      : userStats?.persona === 'botanist'
+      ? '🌿'
+      : userStats?.persona === 'entomologist'
+      ? '🐝'
+      : '🧭';
 
   return (
     <AnimatePresence>
@@ -5124,230 +5174,294 @@ export const MapMenuDrawerModal: React.FC<MapMenuDrawerModalProps> = ({
           animate={{ x: 0 }}
           exit={{ x: '100%' }}
           transition={{ type: 'spring', damping: 28, stiffness: 280 }}
-          className="relative w-full max-w-xs h-full bg-[#fbfbfb] shadow-2xl flex flex-col z-10 border-l border-[#e6e9e5]"
+          className="relative w-full max-w-[328px] h-full bg-[#f7f8f7] shadow-2xl flex flex-col z-10 border-l border-[#e6e9e5]"
         >
           {/* Header */}
-          <div className="p-4 pt-5 pb-3 flex items-center justify-between border-b border-[#efefef] bg-white">
-            <h3 className="text-[17px] font-bold text-[#202320]">탐험 메뉴</h3>
+          <div className="px-4 pt-5 pb-3 flex items-center justify-between bg-[#f7f8f7]">
+            <h3 className="text-[18px] font-bold text-[#202320] tracking-tight">탐험 메뉴</h3>
             <button
               type="button"
               onClick={onClose}
-              className="w-11 h-11 rounded-full bg-[#f4f5f4] hover:bg-[#e6e9e5] flex items-center justify-center text-[#202320] cursor-pointer"
+              className="w-10 h-10 rounded-full bg-white hover:bg-[#eff1ee] border border-black/[0.05] shadow-2xs flex items-center justify-center text-[#202320] cursor-pointer"
               aria-label="탐험 메뉴 닫기"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-5 scrollbar-none">
-            {/* User Profile Card */}
-            <div className="p-4 rounded-2xl bg-white border border-[#e6e9e5] shadow-2xs space-y-3">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-full bg-[#fdf6dc] border border-[#e6e9e5] flex items-center justify-center text-lg font-bold text-[#202320] shrink-0">
+          <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-6 pt-1 space-y-5 scrollbar-none">
+            {/* Clickable User Profile Card (I-01c / Under-14) */}
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onNavigate('profile');
+              }}
+              className="w-full p-4 rounded-[20px] bg-white border border-black/[0.04] shadow-[0_1px_6px_rgba(0,0,0,0.03)] hover:bg-[#fcfdfc] flex items-center justify-between gap-3 text-left cursor-pointer transition-colors"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="relative w-12 h-12 rounded-full bg-[#fdf6dc] border border-[#e6e9e5] flex items-center justify-center text-lg font-bold text-[#202320] shrink-0">
                   {userAccount?.isLoggedIn && userAccount.name ? userAccount.name.slice(0, 1) : '🧭'}
+                  <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-[#eef0ec] border-2 border-white flex items-center justify-center text-[10px]">
+                    {personaCategoryIcon}
+                  </span>
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[15px] font-bold text-[#202320] truncate">
+                    <span className="text-[15.5px] font-bold text-[#202320] truncate">
                       {userAccount?.name || '탐험가'}
                     </span>
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#f4fbdd] text-[#6d8911]">
+                    <span className="text-[12px] font-semibold text-[#8c948a] tabular-nums shrink-0">
                       Lv.{myLevel}
                     </span>
                   </div>
-                  <p className="text-xs text-[#8c948a] truncate mt-0.5">{myTitle} 탐험가</p>
+                  <p className="text-[12px] text-[#8c948a] truncate mt-0.5">{myTitle} 탐험가</p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onNavigate('profile');
-                }}
-                className="w-full py-2 px-3 rounded-xl bg-[#f4f5f4] hover:bg-[#eaede9] text-xs font-bold text-[#202320] flex items-center justify-between cursor-pointer"
-              >
-                <span>내 탐험 프로필 보기</span>
-                <ChevronRight className="w-3.5 h-3.5 text-[#8c948a]" />
-              </button>
-            </div>
+              <ChevronRight className="w-4 h-4 text-[#b5bab3] shrink-0" />
+            </button>
 
-            {/* Group 1: 주요 탐험 활동 */}
-            <div className="space-y-1.5">
-              <span className="text-[11px] font-bold text-[#8c948a] px-1 uppercase tracking-wider">
-                탐험 둘러보기
-              </span>
-              <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f4f5f4] overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onNavigate('favorites');
-                  }}
-                  className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#fafbfa] cursor-pointer"
-                >
-                  <div className="flex items-center gap-3">
-                    <Bookmark className="w-4 h-4 text-[#202320]" />
-                    <span className="text-[14px] font-bold text-[#202320]">즐겨찾기</span>
+            {under14 ? (
+              <>
+                {/* Under-14 Group 1: 소식 · 안내 */}
+                <div className="space-y-2">
+                  <span className="text-[12px] font-bold text-[#202320] px-0.5 block">소식 · 안내</span>
+                  <div className="bg-white rounded-[20px] border border-black/[0.04] shadow-[0_1px_6px_rgba(0,0,0,0.03)] overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onNavigate('notifications');
+                      }}
+                      className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fafbfa] cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3">
+                        <Bell className="w-4 h-4 text-[#202320]" />
+                        <span className="text-[14px] font-semibold text-[#202320]">알림 내역</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {unreadNotificationsCount > 0 && (
+                          <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-[#ff5100] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                            {unreadNotificationsCount}
+                          </span>
+                        )}
+                        <ChevronRight className="w-4 h-4 text-[#b5bab3]" />
+                      </div>
+                    </button>
                   </div>
-                  <span className="text-xs text-[#8c948a] flex items-center gap-1 tabular-nums">
-                    {savedItemsCount}개
-                    <ChevronRight className="w-4 h-4" />
-                  </span>
-                </button>
+                </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onNavigate('liked_memos');
-                  }}
-                  className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#fafbfa] cursor-pointer"
-                >
-                  <div className="flex items-center gap-3">
-                    <Heart className="w-4 h-4 text-[#202320]" />
-                    <span className="text-[14px] font-bold text-[#202320]">좋아요한 메모</span>
+                {/* Under-14 Group 2: 안내 · 설정 */}
+                <div className="space-y-2 pb-4">
+                  <span className="text-[12px] font-bold text-[#202320] px-0.5 block">안내 · 설정</span>
+                  <div className="bg-white rounded-[20px] border border-black/[0.04] shadow-[0_1px_6px_rgba(0,0,0,0.03)] divide-y divide-[#f4f5f4] overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onNavigate('rules');
+                      }}
+                      className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fafbfa] cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3">
+                        <Info className="w-4 h-4 text-[#202320]" />
+                        <span className="text-[14px] font-semibold text-[#202320]">탐험 수칙</span>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[#b5bab3]" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onNavigate('settings');
+                      }}
+                      className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fafbfa] cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3">
+                        <Settings className="w-4 h-4 text-[#202320]" />
+                        <span className="text-[14px] font-semibold text-[#202320]">탐험맵 설정</span>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[#b5bab3]" />
+                    </button>
                   </div>
-                  {communityActive ? (
-                    <span className="text-xs text-[#8c948a] flex items-center gap-1 tabular-nums">
-                      {likedMemosCount}개
-                      <ChevronRight className="w-4 h-4" />
-                    </span>
-                  ) : (
-                    <span className="flex items-center gap-1.5">
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#f4fbdd] text-[#6d8911] border border-[#c4eb43]">
-                        곧 열려요
+                </div>
+              </>
+            ) : (
+              <>
+                {/* Group 1: 탐험 둘러보기 */}
+                <div className="space-y-2">
+                  <span className="text-[12px] font-bold text-[#202320] px-0.5 block">탐험 둘러보기</span>
+                  <div className="bg-white rounded-[20px] border border-black/[0.04] shadow-[0_1px_6px_rgba(0,0,0,0.03)] divide-y divide-[#f4f5f4] overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onNavigate('favorites');
+                      }}
+                      className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fafbfa] cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3">
+                        <Bookmark className="w-4 h-4 text-[#202320]" />
+                        <span className="text-[14px] font-semibold text-[#202320]">즐겨찾기</span>
+                      </div>
+                      <span className="text-xs text-[#8c948a] flex items-center gap-1 tabular-nums">
+                        {savedItemsCount > 0 ? `${savedItemsCount}개` : ''}
+                        <ChevronRight className="w-4 h-4 text-[#b5bab3]" />
                       </span>
-                      <ChevronRight className="w-4 h-4 text-[#8c948a]" />
-                    </span>
-                  )}
-                </button>
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onNavigate('ranking');
-                  }}
-                  className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#fafbfa] cursor-pointer"
-                >
-                  <div className="flex items-center gap-3">
-                    <Trophy className="w-4 h-4 text-[#202320]" />
-                    <span className="text-[14px] font-bold text-[#202320]">탐험 랭킹</span>
-                  </div>
-                  {rankingActive ? (
-                    <ChevronRight className="w-4 h-4 text-[#8c948a]" />
-                  ) : (
-                    <span className="flex items-center gap-1.5">
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#f4fbdd] text-[#6d8911] border border-[#c4eb43]">
-                        곧 열려요
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onNavigate('liked_memos');
+                      }}
+                      className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fafbfa] cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3">
+                        <Heart className="w-4 h-4 text-[#202320]" />
+                        <span className="text-[14px] font-semibold text-[#202320]">좋아요한 메모</span>
+                      </div>
+                      {communityActive ? (
+                        <span className="text-xs text-[#8c948a] flex items-center gap-1 tabular-nums">
+                          {likedMemosCount > 0 ? `${likedMemosCount}개` : ''}
+                          <ChevronRight className="w-4 h-4 text-[#b5bab3]" />
+                        </span>
+                      ) : (
+                        <span className="flex items-center gap-1.5">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#f4fbdd] text-[#6d8911] border border-[#c4eb43]">
+                            곧 열려요
+                          </span>
+                          <ChevronRight className="w-4 h-4 text-[#b5bab3]" />
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onNavigate('ranking');
+                      }}
+                      className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fafbfa] cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3">
+                        <Trophy className="w-4 h-4 text-[#202320]" />
+                        <span className="text-[14px] font-semibold text-[#202320]">탐험 랭킹</span>
+                      </div>
+                      {rankingActive ? (
+                        <ChevronRight className="w-4 h-4 text-[#b5bab3]" />
+                      ) : (
+                        <span className="flex items-center gap-1.5">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#f4fbdd] text-[#6d8911] border border-[#c4eb43]">
+                            곧 열려요
+                          </span>
+                          <ChevronRight className="w-4 h-4 text-[#b5bab3]" />
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onNavigate('manage_memos');
+                      }}
+                      className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fafbfa] cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3">
+                        <FileText className="w-4 h-4 text-[#202320]" />
+                        <span className="text-[14px] font-semibold text-[#202320]">내 메모 관리</span>
+                      </div>
+                      <span className="text-xs text-[#8c948a] flex items-center gap-1 tabular-nums">
+                        {ownMemosCount > 0 ? `${ownMemosCount}개` : ''}
+                        <ChevronRight className="w-4 h-4 text-[#b5bab3]" />
                       </span>
-                      <ChevronRight className="w-4 h-4 text-[#8c948a]" />
-                    </span>
-                  )}
-                </button>
+                    </button>
+                  </div>
+                </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onNavigate('manage_memos');
-                  }}
-                  className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#fafbfa] cursor-pointer"
-                >
-                  <div className="flex items-center gap-3">
-                    <FileText className="w-4 h-4 text-[#202320]" />
-                    <span className="text-[14px] font-bold text-[#202320]">내 메모 관리</span>
-                  </div>
-                  <span className="text-xs text-[#8c948a] flex items-center gap-1 tabular-nums">
-                    {ownMemosCount}개
-                    <ChevronRight className="w-4 h-4" />
-                  </span>
-                </button>
-              </div>
-            </div>
+                {/* Group 2: 소식 · 안내 */}
+                <div className="space-y-2">
+                  <span className="text-[12px] font-bold text-[#202320] px-0.5 block">소식 · 안내</span>
+                  <div className="bg-white rounded-[20px] border border-black/[0.04] shadow-[0_1px_6px_rgba(0,0,0,0.03)] divide-y divide-[#f4f5f4] overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onNavigate('notifications');
+                      }}
+                      className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fafbfa] cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3">
+                        <Bell className="w-4 h-4 text-[#202320]" />
+                        <span className="text-[14px] font-semibold text-[#202320]">알림 내역</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {unreadNotificationsCount > 0 && (
+                          <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-[#ff5100] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                            {unreadNotificationsCount}
+                          </span>
+                        )}
+                        <ChevronRight className="w-4 h-4 text-[#b5bab3]" />
+                      </div>
+                    </button>
 
-            {/* Group 2: 소식 & 커뮤니티 보호 */}
-            <div className="space-y-1.5">
-              <span className="text-[11px] font-bold text-[#8c948a] px-1 uppercase tracking-wider">
-                소식 & 커뮤니티 보호
-              </span>
-              <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f4f5f4] overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onNavigate('notifications');
-                  }}
-                  className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#fafbfa] cursor-pointer"
-                >
-                  <div className="flex items-center gap-3">
-                    <Bell className="w-4 h-4 text-[#202320]" />
-                    <span className="text-[14px] font-bold text-[#202320]">알림 내역</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onNavigate('reports');
+                      }}
+                      className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fafbfa] cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3">
+                        <Flag className="w-4 h-4 text-[#202320]" />
+                        <span className="text-[14px] font-semibold text-[#202320]">신고 내역</span>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[#b5bab3]" />
+                    </button>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    {unreadNotificationsCount > 0 && (
-                      <span className="px-2 py-0.5 rounded-full bg-[#ff5100] text-white text-[10px] font-bold">
-                        {unreadNotificationsCount}
-                      </span>
-                    )}
-                    <ChevronRight className="w-4 h-4 text-[#8c948a]" />
-                  </div>
-                </button>
+                </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onNavigate('reports');
-                  }}
-                  className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#fafbfa] cursor-pointer"
-                >
-                  <div className="flex items-center gap-3">
-                    <Flag className="w-4 h-4 text-[#202320]" />
-                    <span className="text-[14px] font-bold text-[#202320]">신고 내역</span>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-[#8c948a]" />
-                </button>
-              </div>
-            </div>
+                {/* Group 3: 안내 · 설정 */}
+                <div className="space-y-2 pb-4">
+                  <span className="text-[12px] font-bold text-[#202320] px-0.5 block">안내 · 설정</span>
+                  <div className="bg-white rounded-[20px] border border-black/[0.04] shadow-[0_1px_6px_rgba(0,0,0,0.03)] divide-y divide-[#f4f5f4] overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onNavigate('rules');
+                      }}
+                      className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fafbfa] cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3">
+                        <Info className="w-4 h-4 text-[#202320]" />
+                        <span className="text-[14px] font-semibold text-[#202320]">탐험 수칙</span>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[#b5bab3]" />
+                    </button>
 
-            {/* Group 3: 안내 & 탐험맵 설정 */}
-            <div className="space-y-1.5 pb-4">
-              <span className="text-[11px] font-bold text-[#8c948a] px-1 uppercase tracking-wider">
-                안내 & 설정
-              </span>
-              <div className="bg-white rounded-2xl border border-[#e6e9e5] divide-y divide-[#f4f5f4] overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onNavigate('rules');
-                  }}
-                  className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#fafbfa] cursor-pointer"
-                >
-                  <div className="flex items-center gap-3">
-                    <ShieldCheck className="w-4 h-4 text-[#202320]" />
-                    <span className="text-[14px] font-bold text-[#202320]">탐험 수칙</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onNavigate('settings');
+                      }}
+                      className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#fafbfa] cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3">
+                        <Settings className="w-4 h-4 text-[#202320]" />
+                        <span className="text-[14px] font-semibold text-[#202320]">탐험맵 설정</span>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[#b5bab3]" />
+                    </button>
                   </div>
-                  <ChevronRight className="w-4 h-4 text-[#8c948a]" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onNavigate('settings');
-                  }}
-                  className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#fafbfa] cursor-pointer"
-                >
-                  <div className="flex items-center gap-3">
-                    <Settings className="w-4 h-4 text-[#202320]" />
-                    <span className="text-[14px] font-bold text-[#202320]">탐험맵 설정</span>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-[#8c948a]" />
-                </button>
-              </div>
-            </div>
+                </div>
+              </>
+            )}
           </div>
         </motion.div>
       </div>

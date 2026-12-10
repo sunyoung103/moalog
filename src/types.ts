@@ -22,6 +22,9 @@ export interface UserAccount {
   nicknameUpdatedAt?: string;
   provider: AuthProvider;
   profileImage?: string;
+  avatarId?: number;
+  avatarSkinTone?: string;
+  birthDate?: string;
   connectedAt?: string;
   ageGroup?: 'adult_or_teen14' | 'under14';
   isUnder14?: boolean;
@@ -41,6 +44,7 @@ export interface LoginOptions {
 
 export interface SpeciesEcologyDetail {
   id: string;
+  taxonId?: string | number;
   koreanName: string;
   scientificName: string;
   englishName: string;
@@ -154,6 +158,7 @@ export interface Specimen {
   number: string;
   koreanName: string;
   englishName?: string;
+  localizedNames?: Partial<Record<SupportedLanguage, string>>;
   scientificName: string;
   category: 'plants' | 'birds' | 'insects' | 'mammals' | 'reptiles' | 'amphibians' | 'fishes' | 'fungi' | 'arachnids' | 'mollusks' | 'crustaceans' | 'others';
   family: string; // e.g. "국화과 (Asteraceae)"
@@ -281,6 +286,7 @@ export interface UserStats {
   inviteeBonusPending?: boolean; // 초대 코드 적용 후 첫 관찰 1회 완료 시 +1칸 개방
   inviteeBonusClaimed?: boolean; // 피초대자 보상(+1칸) 지급 완료 여부
   referralInvites?: ReferralInviteRecord[]; // 내가 초대한 친구 목록
+  aiAssistantEnabled?: boolean; // 척척박사 AI Q&A 활성화 여부 (기본 true)
 }
 
 export const EXPLORER_TITLES = {

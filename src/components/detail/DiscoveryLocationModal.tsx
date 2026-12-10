@@ -2,13 +2,14 @@ import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ChevronLeft } from 'lucide-react';
 import L from 'leaflet';
-import { Specimen } from '../../types';
+import { Specimen, SupportedLanguage } from '../../types';
 
 interface DiscoveryLocationModalProps {
   isOpen: boolean;
   onClose: () => void;
   specimen: Specimen;
   activeObsIndex: number;
+  language?: SupportedLanguage;
   onSaveLocation: (nextCoord: {
     name: string;
     city: string;
@@ -25,6 +26,7 @@ export const DiscoveryLocationModal: React.FC<DiscoveryLocationModalProps> = ({
   onClose,
   specimen,
   activeObsIndex,
+  language = 'ko',
   onSaveLocation,
 }) => {
   const existingCoord = specimen.locationCoord;
@@ -63,7 +65,7 @@ export const DiscoveryLocationModal: React.FC<DiscoveryLocationModalProps> = ({
     setIsGeocoding(true);
     try {
       const res = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${targetLat}&lon=${targetLng}&accept-language=ko`
+        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${targetLat}&lon=${targetLng}&accept-language=${encodeURIComponent(language || 'ko')}`
       );
       if (!res.ok) return;
       const data = await res.json();

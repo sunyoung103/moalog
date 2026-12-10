@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { Specimen, SpecimenCategory, SpeciesEcologyDetail } from '../types';
+import { Specimen, SpecimenCategory, SpeciesEcologyDetail, SupportedLanguage } from '../types';
 import {
   X,
   Check,
@@ -24,6 +24,7 @@ interface EditSpecimenModalProps {
   specimen: Specimen;
   activeObsIndex?: number;
   initialTab?: 'species' | 'location' | 'delete';
+  language?: SupportedLanguage;
   onClose: () => void;
   onSave: (updated: Specimen) => void;
   onDeleteSpecimen?: (specimenId: string) => void;
@@ -72,6 +73,7 @@ export const EditSpecimenModal: React.FC<EditSpecimenModalProps> = ({
   specimen,
   activeObsIndex = 0,
   initialTab = 'species',
+  language = 'ko',
   onClose,
   onSave,
   onDeleteSpecimen,
@@ -120,7 +122,7 @@ export const EditSpecimenModal: React.FC<EditSpecimenModalProps> = ({
     setIsReverseGeocoding(true);
     try {
       const res = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&accept-language=ko`
+        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&accept-language=${encodeURIComponent(language || 'ko')}`
       );
       if (!res.ok) return;
       const data = await res.json();
@@ -251,7 +253,7 @@ export const EditSpecimenModal: React.FC<EditSpecimenModalProps> = ({
     setIsSearchingPlaces(true);
     try {
       const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=jsonv2&accept-language=ko&limit=6&q=${encodeURIComponent(q)}`
+        `https://nominatim.openstreetmap.org/search?format=jsonv2&accept-language=${encodeURIComponent(language || 'ko')}&limit=6&q=${encodeURIComponent(q)}`
       );
       if (!res.ok) return;
       const items = await res.json();

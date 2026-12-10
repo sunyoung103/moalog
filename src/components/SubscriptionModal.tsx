@@ -40,7 +40,7 @@ interface SubscriptionModalProps {
 const PILLAR_TABS: Array<{ id: 'slot' | 'live' | 'chat'; label: string }> = [
   { id: 'slot', label: '무제한 도감' },
   { id: 'live', label: 'Live 1.5초' },
-  { id: 'chat', label: '척척박사 30회' },
+  { id: 'chat', label: '척척박사' },
 ];
 
 function contextToPillar(ctx: ProUpsellContext): 'slot' | 'live' | 'chat' {
@@ -121,11 +121,11 @@ export const SubscriptionModal = ({
     }
     if (initialContext === 'chatbot_limit') {
       return {
-        kicker: 'AI 척척박사 6배 확장',
+        kicker: '이용권 전용 척척박사',
         line1: '궁금한 자연의 비밀,',
-        highlight: '하루 30회',
+        highlight: '횟수 제한 없이',
         line2: '물어보세요',
-        sub: '무료 5회 제한 없이 동정 포인트와 생태 이야기를 깊이 있게 탐색해요',
+        sub: '이용권이 있으면 동정 포인트와 생태 이야기를 언제든 마음껏 물어볼 수 있어요',
       };
     }
     if (initialContext === 'slot_limit') {
@@ -290,7 +290,7 @@ export const SubscriptionModal = ({
                   {[
                     '도감 칸 무제한 확장',
                     '원본 사진 및 Live 1.5초 모션 저장',
-                    'AI 척척박사 하루 30회 질문',
+                    'AI 척척박사 횟수 제한 없이 이용',
                     '모은 도감 기록 평생 안전 유지',
                   ].map((benefit) => (
                     <div key={benefit} className="flex items-center gap-2.5">
@@ -552,15 +552,14 @@ export const SubscriptionModal = ({
                         </div>
                         <div className="min-w-0 flex-1 space-y-1.5">
                           <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
-                            <span className="text-[#626961]">무료 하루 5회</span>
-                            <span className="text-[#526b07] tabular-nums">PRO 하루 30회</span>
+                            <span className="text-[#626961]">무료 미제공</span>
+                            <span className="text-[#526b07]">이용권 무제한</span>
                           </div>
                           <div className="h-2 rounded-full bg-[#eef1ec] overflow-hidden flex">
-                            <div className="w-[17%] bg-[#cfd6cc]" />
                             <div className="flex-1 bg-[#c4eb43]" />
                           </div>
                           <p className="text-[12px] text-[#202320] font-semibold break-keep">
-                            비슷한 종 구분·서식 습성을 6배 더 물어보세요
+                            비슷한 종 구분·서식 습성을 횟수 제한 없이 물어보세요
                           </p>
                         </div>
                       </motion.div>

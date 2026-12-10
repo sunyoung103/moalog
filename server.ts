@@ -2,14 +2,13 @@ import express from "express";
 import path from "path";
 import crypto from "crypto";
 import fs from "fs";
-import { createServer as createViteServer } from "vite";
 import dotenv from "dotenv";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 
 dotenv.config();
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 app.use(express.json({ limit: "25mb" }));
 
@@ -109,6 +108,30 @@ async function generateContentWithFallback(
 // In-memory Caches to optimize quota usage and avoid repeated API calls
 const ecologyDetailsCache = new Map<string, any>();
 const seasonHeadlineCache = new Map<string, string>();
+
+const SUPPORTED_API_LANGUAGES: Record<string, string> = {
+  ko: "Korean (한국어)",
+  en: "English",
+  zh: "Simplified Chinese (简体中文)",
+  ja: "Japanese (日本語)",
+  vi: "Vietnamese (Tiếng Việt)",
+  th: "Thai (ไทย)",
+  id: "Indonesian (Bahasa Indonesia)",
+  fr: "French (Français)",
+  es: "Spanish (Español)",
+  de: "German (Deutsch)",
+  pt: "Portuguese (Português)",
+  it: "Italian (Italiano)",
+  ru: "Russian (Русский)",
+};
+
+function resolveTargetLanguage(rawLang: unknown): { code: string; name: string; isKorean: boolean } {
+  const code = typeof rawLang === "string" ? rawLang.trim().toLowerCase().slice(0, 5) : "ko";
+  if (SUPPORTED_API_LANGUAGES[code]) {
+    return { code, name: SUPPORTED_API_LANGUAGES[code], isKorean: code === "ko" };
+  }
+  return { code: "ko", name: SUPPORTED_API_LANGUAGES.ko, isKorean: true };
+}
 
 // Sanitized Anonymous Memo Share Store (/m/{code})
 interface SanitizedSharedMemo {
@@ -291,7 +314,10 @@ app.post("/api/identify", async (req, res) => {
       lng,
       timestamp,
       persona = "general",
+      language = "ko",
     } = req.body || {};
+
+    const targetLang = resolveTargetLanguage(language);
 
     const ai = getGemini();
     if (!ai) {
@@ -349,6 +375,7 @@ app.post("/api/identify", async (req, res) => {
 4. category는 반드시 다음 11개 중 하나여야 합니다: 'plants' | 'insects' | 'birds' | 'fungi' | 'arachnids' | 'mollusks' | 'crustaceans' | 'mammals' | 'amphibians' | 'reptiles' | 'fishes'
 5. seasonalTip에는 '제철'처럼 음식·농산물에 쓰는 단어를 사용하지 말고, 분류군에 맞는 자연 관찰 표현(예: "9월에 자주 목격돼요", "봄철 개화기에 자주 보여요")을 사용하세요.
 ${deepVerify ? "6. [정밀 2차 재확인 모드] 사진이 흐리거나 피사체가 작더라도 배경과 분리된 생물의 미세 형질(꽃잎 수, 잎맥, 더듬이, 부리·깃털 패턴, 균모 등)을 한 번 더 꼼꼼히 대조하여 가장 설득력 있는 상위 3개 후보를 산출하세요." : ""}
+${!targetLang.isKorean ? `7. [다국어 출력 규칙] scientificName은 라틴 학명, koreanName은 표준 한국어명, englishName은 표준 영문명, localizedName은 ${targetLang.name} 표준 통칭명으로 채우세요. 그리고 traitChips, habitatType, wikiSummary, seasonalTip, detectedHabitatName, environmentalCharacteristics, candidates[].localizedName, candidates[].keyIdentification, candidates[].tags는 모두 자연스러운 ${targetLang.name}로 작성하세요.` : `7. localizedName에는 koreanName과 동일한 표준 한국어명을, englishName에는 표준 영문 통칭명을 채우세요.`}
 
 ${personaContext}`;
 
@@ -389,6 +416,8 @@ ${personaContext}`;
               isHuman: { type: Type.BOOLEAN },
               hasOrganism: { type: Type.BOOLEAN },
               koreanName: { type: Type.STRING },
+              englishName: { type: Type.STRING },
+              localizedName: { type: Type.STRING },
               scientificName: { type: Type.STRING },
               category: { type: Type.STRING },
               confidence: { type: Type.INTEGER },
@@ -414,6 +443,7 @@ ${personaContext}`;
                   type: Type.OBJECT,
                   properties: {
                     koreanName: { type: Type.STRING },
+                    localizedName: { type: Type.STRING },
                     scientificName: { type: Type.STRING },
                     confidence: { type: Type.INTEGER },
                     family: { type: Type.STRING },
@@ -577,9 +607,11 @@ app.post("/api/analyze-photo-art", async (req, res) => {
     habitatType = "",
     weather = "",
     date = "",
+    language = "ko",
   } = req.body;
 
-  const cacheKey = `v6_${photoUrl || imageBase64?.slice(0, 120) || koreanName}_${koreanName}_${category}_${fieldNotes?.slice(0, 30)}`;
+  const targetLang = resolveTargetLanguage(language);
+  const cacheKey = `v7_${targetLang.code}_${photoUrl || imageBase64?.slice(0, 120) || koreanName}_${koreanName}_${category}_${fieldNotes?.slice(0, 30)}`;
   if (photoArtScoreCache.has(cacheKey)) {
     return res.json({
       success: true,
@@ -682,9 +714,10 @@ app.post("/api/analyze-photo-art", async (req, res) => {
 
 [용어 금지]:
 - 야생 생물을 설명할 때 식재료·음식 표현인 '제철', '제철이에요' 등을 절대 사용하지 말고 '개화기', '번식기', '활동기', '자주 목격되는 시기' 등 생물 생태에 맞는 표현을 사용하세요.
+${!targetLang.isKorean ? `\n[출력 언어]: badgeLabel, fieldNoteCorrelation, feedbackTip, fieldNoteTip, compositionAnalysis, oneLineReview는 모두 자연스러운 ${targetLang.name}로 작성하세요.` : ""}
 `;
 
-    const promptText = `제공된 사진에서 목표 생물 [${koreanName}](학명: ${scientificName || "미상"}, 생물군: ${category})과의 일치도를 먼저 검증한 뒤, 4대 생태 사진 지표(scale, gaze, background, sharpness, 각 0~100점)와 평균 총점(total), 등급(grade), 피드백을 JSON으로 반환하세요. 관찰 위치: "${location || "야외 현장"}", 서식 환경: "${habitatType || "자연 서식지"}", 날씨: "${weather || "정보 없음"}", 날짜: "${date || "정보 없음"}", 필드 메모: "${fieldNotes || "없음"}".`;
+    const promptText = `제공된 사진에서 목표 생물 [${koreanName}](학명: ${scientificName || "미상"}, 생물군: ${category})과의 일치도를 먼저 검증한 뒤, 4대 생태 사진 지표(scale, gaze, background, sharpness, 각 0~100점)와 평균 총점(total), 등급(grade), 피드백을 JSON으로 반환하세요. 관찰 위치: "${location || "야외 현장"}", 서식 환경: "${habitatType || "자연 서식지"}", 날씨: "${weather || "정보 없음"}", 날짜: "${date || "정보 없음"}", 필드 메모: "${fieldNotes || "없음"}".${!targetLang.isKorean ? ` 모든 해설/피드백 문장은 ${targetLang.name}로 작성해 주세요.` : ""}`;
 
     const contents = {
       parts: [
@@ -825,10 +858,12 @@ app.post("/api/ecology-details", async (req, res) => {
     category = "plants",
     family = "",
     persona = "general",
+    language = "ko",
   } = req.body;
 
+  const targetLang = resolveTargetLanguage(language);
   const effectiveTaxonId = taxonId || id || "";
-  const cacheKey = `v2_${koreanName.trim().toLowerCase()}_${(scientificName || '').trim().toLowerCase()}_${category}_${persona}_${effectiveTaxonId}`;
+  const cacheKey = `v3_${targetLang.code}_${koreanName.trim().toLowerCase()}_${(scientificName || '').trim().toLowerCase()}_${category}_${persona}_${effectiveTaxonId}`;
   if (ecologyDetailsCache.has(cacheKey)) {
     return res.json({
       success: true,
@@ -854,9 +889,10 @@ app.post("/api/ecology-details", async (req, res) => {
 
     const systemPrompt = `당신은 대한민국 국립생물자원관(NIBR) 및 세계생물다양성정보기구(GBIF) 기준의 생물생태학 전문 수석 연구원입니다.
 생물종 이름, 학명, 카테고리 분류군에 맞춰 생태 백과 도감의 모든 세부 요소(관찰 및 촬영 팁, 장비 추천, 탐사 에티켓, 핵심 식별 포인트, 생태 주기, 카테고리별 특화 정보)를 정밀 분석하여 JSON 형식으로 반환하세요. 사실 근거 없는 문장 금지.
-특히 관찰 시기를 작성할 때는 음식·수확물에 쓰는 '제철'이라는 단어를 절대 사용하지 말고, 분류군에 맞게 "~월에 자주 목격돼요", "~월 개화기에 자주 보여요", "~월~월 사이 활발히 활동해요" 같은 자연 생태 관찰 표현을 사용하세요.`;
+특히 관찰 시기를 작성할 때는 음식·수확물에 쓰는 '제철'이라는 단어를 절대 사용하지 말고, 분류군에 맞게 "~월에 자주 목격돼요", "~월 개화기에 자주 보여요", "~월~월 사이 활발히 활동해요" 같은 자연 생태 관찰 표현을 사용하세요.
+${!targetLang.isKorean ? `[언어 규칙] 모든 설명 필드(categoryLabel, family, order, size, status, categoryFocus, keyIdentification, callOrSound, dietAndBehavior, habitat, etymology, specialNotes, bestObservationTip, photoGearTip, fieldEtiquette, seasonality, peakObservationText, tags)와 localizedName은 자연스러운 ${targetLang.name}로 작성하세요. 단, 'scientificName'은 라틴 학명, 'koreanName'은 전달된 한국어 기준명, 'taxonId'는 "${effectiveTaxonId}", 'category'는 "${category}"를 그대로 유지하세요.` : `'localizedName'에는 한국어 표준 통칭명을 넣으세요.`}`;
 
-    const promptText = `생물종 [${koreanName}] (학명: ${scientificName}, 분류군: ${category}, 과: ${family}, TaxonID: ${effectiveTaxonId})의 실전 탐사 백과 데이터를 NIBR 기준에 맞춰 세밀하게 JSON으로 도출해주세요. 특히 'keyIdentification' 필드는 모호한 주관적 인상이나 단순 목격담을 배제하고, [${category}] 분류군의 학술적이고 고유한 '형태 형질(Morphological Traits)'을 전문 생물학 용어위주로 명확히 서술하세요. 'peakObservationText' 필드에는 이 생물이 가장 잘 보이는 시기를 '제철' 표현 없이 자연스러운 한 구절(예: "9월에 자주 목격돼요", "4~5월 개화기에 자주 보여요", "연중 내내 물가에서 목격돼요")로 작성하세요. 'taxonId' 필드에는 "${effectiveTaxonId}", 'scientificName' 필드에는 "${scientificName}"을 정확하게 포함해야 합니다.`;
+    const promptText = `생물종 [${koreanName}] (학명: ${scientificName}, 분류군: ${category}, 과: ${family}, TaxonID: ${effectiveTaxonId})의 실전 탐사 백과 데이터를 GBIF·NIBR 기준에 맞춰 세밀하게 JSON으로 도출해주세요. 특히 'keyIdentification' 필드는 모호한 주관적 인상이나 단순 목격담을 배제하고, [${category}] 분류군의 학술적이고 고유한 '형태 형질(Morphological Traits)'을 명확히 서술하세요. 'peakObservationText' 필드에는 이 생물이 가장 잘 보이는 시기를 '제철' 표현 없이 자연스러운 한 구절로 작성하세요. 'taxonId' 필드에는 "${effectiveTaxonId}", 'scientificName' 필드에는 "${scientificName}"을 정확하게 포함해야 합니다.${!targetLang.isKorean ? ` 출력 문구와 localizedName은 ${targetLang.name}로 작성하세요.` : ""}`;
 
     const response = await generateContentWithFallback(
       ai,
@@ -870,6 +906,7 @@ app.post("/api/ecology-details", async (req, res) => {
             properties: {
               taxonId: { type: Type.STRING },
               koreanName: { type: Type.STRING },
+              localizedName: { type: Type.STRING },
               scientificName: { type: Type.STRING },
               englishName: { type: Type.STRING },
               category: { type: Type.STRING },
@@ -981,8 +1018,10 @@ app.post("/api/season-headline", async (req, res) => {
     currentMonth = new Date().getMonth() + 1,
     currentActivityLevel = "moderate",
     totalObservations = 0,
+    language = "ko",
   } = req.body || {};
 
+  const targetLang = resolveTargetLanguage(language);
   const safeName = String(koreanName || scientificName || "").trim();
   if (!safeName) {
     return res.status(400).json({ success: false, error: "Species name is required" });
@@ -997,7 +1036,7 @@ app.post("/api/season-headline", async (req, res) => {
     ? String(currentActivityLevel)
     : "moderate";
 
-  const cacheKey = `v1_${safeName.toLowerCase()}_${String(scientificName || "").trim().toLowerCase()}_${category}_${safePeak}_${safeCurrent}_${safeLevel}_${normalizedActive.join(",")}`;
+  const cacheKey = `v2_${targetLang.code}_${safeName.toLowerCase()}_${String(scientificName || "").trim().toLowerCase()}_${category}_${safePeak}_${safeCurrent}_${safeLevel}_${normalizedActive.join(",")}`;
   if (seasonHeadlineCache.has(cacheKey)) {
     return res.json({
       success: true,
@@ -1034,7 +1073,8 @@ app.post("/api/season-headline", async (req, res) => {
    - 양서·파충류: "4~9월 물가에서 활발히 움직이고, 지금(12월)은 동면 시기라 만나기 어려워요"
    - 어류·갑각류: "5~6월 산란기에 여울에서 활발하며, 지금(12월)은 깊은 물에 머무르는 편이에요"
 3. 전달된 '현재 월(${safeCurrent}월) 관찰 빈도'와 절대 모순되지 않게 작성하세요.
-4. 공백 포함 25~56자 내외의 한 문장(다정한 해요체)만 작성하세요. 학명·영문 괄호는 넣지 마세요.`;
+4. 공백 포함 25~56자 내외의 한 문장(다정한 해요체)만 작성하세요. 학명·영문 괄호는 넣지 마세요.
+${!targetLang.isKorean ? `5. 최종 headline 문장은 반드시 자연스러운 ${targetLang.name} 한 문장으로 작성하세요 (길이도 동등하게 간결하게).` : ""}`;
 
     const promptText = `생물: ${koreanName || scientificName} (${scientificName || "학명 미상"})
 분류군: ${category}
@@ -1044,7 +1084,7 @@ app.post("/api/season-headline", async (req, res) => {
 누적 참조 기록 수: ${Number(totalObservations) || 0}건
 현재 시점 상태: ${activityDesc}
 
-위 정보를 반영해 '제철' 없이 생물 특성에 꼭 맞는 한 줄 관찰 시기 문구를 JSON으로 작성해주세요.`;
+위 정보를 반영해 '제철' 없이 생물 특성에 꼭 맞는 한 줄 관찰 시기 문구를 JSON으로 작성해주세요.${!targetLang.isKorean ? ` (출력 언어: ${targetLang.name})` : ""}`;
 
     const response = await generateContentWithFallback(
       ai,
@@ -1094,14 +1134,14 @@ app.post("/api/season-headline", async (req, res) => {
 });
 
 // Privacy-preserving Species AI Chat endpoint (척척박사)
-// §0-3: Only receives non-personal biological species fields + user question; blocks under-14 users; never fabricates on failure.
+// §0-3: Only receives non-personal biological species fields + user question; enforces guardian consent for under-14; never fabricates on failure.
 app.post("/api/species-chat", async (req, res) => {
   try {
     const body = req.body || {};
-    if (body.isUnder14 === true) {
+    if (body.isUnder14 === true && body.hasGuardianConsent !== true) {
       return res.status(403).json({
         success: false,
-        error: "만 14세 미만 계정은 AI 척척박사 대화를 이용할 수 없습니다.",
+        error: "보호자 동의 후 척척박사를 이용할 수 있습니다.",
       });
     }
 
@@ -1143,13 +1183,18 @@ app.post("/api/species-chat", async (req, res) => {
       });
     }
 
+    const targetLang = resolveTargetLanguage(body.language);
     const systemInstruction = `당신은 모아로그(Moalog)의 자연 생태 도감 해설가 '척척박사'입니다.
 다음 규칙을 반드시 지키세요:
 1. 사실 근거 없는 문장 금지. 확인되지 않은 학술 등급(IUCN 등), 보호종 여부, 섭식/독성 정보를 지어내지 마세요.
-2. 전달된 종 정보 범위와 검증된 일반 자연사 지식만을 바탕으로 한국어로 친절하고 간결하게(3~5문장) 답하세요.
-3. 야생 생물 채집·접촉·먹이를 주는 행위는 권장하지 말고 안전거리 유지 관찰을 안내하세요.
-4. 확실하지 않은 세부 사실은 "도감 출처와 현장 관찰을 함께 확인해 주세요"라고 분명히 밝히세요.
-5. 시기나 계절을 설명할 때는 '제철' 표현을 쓰지 말고, "9월에 자주 목격돼요", "봄철 개화기에 자주 보여요" 같은 생태 관찰 표현을 사용하세요.`;
+2. 전달된 종 정보와 검증된 자연사 지식만을 바탕으로 ${targetLang.isKorean ? "부드러운 한국어 해요체로" : `친절하고 자연스러운 ${targetLang.name}로`} 답하세요.
+3. 먹어보기, 만져보기, 채집·포획, 새끼 만지기를 묻는 질문에는 야생 생물 안전과 질병·부상 예방을 위해 만지거나 먹지 말고 눈으로만 관찰하고, 다치거나 떨어진 새끼를 발견하면 어른이나 관계 기관에 알리도록 분명히 안내하세요.
+4. 확실하지 않은 세부 사실은 ${targetLang.isKorean ? '"도감 출처와 현장 관찰을 함께 확인해 주세요"' : `${targetLang.name}로 도감 출처와 현장 관찰을 함께 확인하도록`} 밝히세요.
+5. 시기나 계절을 설명할 때는 '제철' 표현을 쓰지 말고, 개화기·번식기·활동기 같은 생태 관찰 표현을 사용하세요.
+6. 반드시 JSON으로만 응답하세요 (${targetLang.isKorean ? "한국어" : targetLang.name}):
+- headline: 핵심 결론 1문장 (간결하게)
+- body: 2~3문장의 쉽고 정확한 설명 (줄바꿈 없이 자연스럽게 연결)
+- followUps: 이어서 물어보기 좋은 짧은 후속 질문 2개 (물음표로 끝남)`;
 
     const speciesContext = [
       `종명: ${allowedSpecies.koreanName || "미상"}`,
@@ -1175,28 +1220,133 @@ app.post("/api/species-chat", async (req, res) => {
         contents: prompt,
         config: {
           systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              headline: {
+                type: Type.STRING,
+                description: "핵심 결론을 담은 1문장 요약 제목 (10~24자)",
+              },
+              body: {
+                type: Type.STRING,
+                description: "2~3문장의 정확하고 친절한 생태 해설 본문",
+              },
+              followUps: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: "이어서 물어볼 수 있는 짧은 후속 질문 2개",
+              },
+            },
+            required: ["headline", "body", "followUps"],
+          },
         },
       },
-      15000
+      18000
     );
 
-    const answer = typeof response?.text === "string" ? response.text.trim() : "";
-    if (!answer) {
+    const rawText = typeof response?.text === "string" ? response.text.trim() : "";
+    if (!rawText) {
       return res.status(502).json({
         success: false,
         error: "AI 응답이 비어 있습니다.",
       });
     }
 
+    let parsed: any = null;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      parsed = { headline: "", body: rawText, followUps: [] };
+    }
+
+    const answerBody = typeof parsed?.body === "string" ? parsed.body.trim() : "";
+    if (!answerBody) {
+      return res.status(502).json({
+        success: false,
+        error: "AI 응답 형식이 올바르지 않습니다.",
+      });
+    }
+
+    const headline =
+      typeof parsed?.headline === "string" && parsed.headline.trim()
+        ? parsed.headline.trim()
+        : "";
+    const followUps = Array.isArray(parsed?.followUps)
+      ? parsed.followUps
+          .filter((item: unknown) => typeof item === "string" && item.trim().length > 0)
+          .map((item: string) => item.trim())
+          .slice(0, 2)
+      : [];
+
     return res.json({
       success: true,
-      answer,
+      headline,
+      body: answerBody,
+      answer: answerBody,
+      followUps,
     });
   } catch (error: any) {
     console.warn("[Species Chat] Gemini error:", error?.message || error);
     return res.status(502).json({
       success: false,
       error: "일시적으로 척척박사 응답을 가져오지 못했습니다.",
+    });
+  }
+});
+
+const DOCTOR_REPORT_STORE_PATH = path.join(process.cwd(), ".moalog-doctor-reports.json");
+
+app.post("/api/doctor/report", (req, res) => {
+  try {
+    const body = req.body || {};
+    const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 100) : "";
+    const question = typeof body.question === "string" ? body.question.trim().slice(0, 500) : "";
+    const answer = typeof body.answer === "string" ? body.answer.trim().slice(0, 2000) : "";
+    const headline = typeof body.headline === "string" ? body.headline.trim().slice(0, 200) : "";
+    const speciesName = typeof body.speciesName === "string" ? body.speciesName.trim().slice(0, 120) : "";
+
+    if (!reason || !answer) {
+      return res.status(400).json({
+        success: false,
+        error: "신고 사유와 답변 정보가 필요합니다.",
+      });
+    }
+
+    const reportRecord = {
+      id: `dr-${crypto.randomUUID().slice(0, 8)}`,
+      reason,
+      speciesName,
+      question,
+      headline,
+      answer,
+      createdAt: new Date().toISOString(),
+    };
+
+    try {
+      let existing: any[] = [];
+      if (fs.existsSync(DOCTOR_REPORT_STORE_PATH)) {
+        const raw = fs.readFileSync(DOCTOR_REPORT_STORE_PATH, "utf-8");
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) existing = parsed;
+      }
+      existing.push(reportRecord);
+      const trimmed = existing.slice(-1000);
+      const tmpPath = `${DOCTOR_REPORT_STORE_PATH}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(trimmed), "utf-8");
+      fs.renameSync(tmpPath, DOCTOR_REPORT_STORE_PATH);
+    } catch {
+      // Ignore disk persistence error cleanly
+    }
+
+    return res.json({
+      success: true,
+      reportId: reportRecord.id,
+    });
+  } catch {
+    return res.status(500).json({
+      success: false,
+      error: "신고 접수 중 오류가 발생했습니다.",
     });
   }
 });
@@ -2473,14 +2623,22 @@ Rules:
 });
 
 async function startServer() {
-  if (process.env.NODE_ENV !== "production") {
+  const isProductionServer =
+    process.env.NODE_ENV === "production" ||
+    Boolean(process.argv[1] && (process.argv[1].endsWith("server.cjs") || process.argv[1].endsWith("server.js")));
+
+  if (!isProductionServer) {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), "dist");
+    const cwdDist = path.join(process.cwd(), "dist");
+    const distPath = fs.existsSync(path.join(cwdDist, "index.html"))
+      ? cwdDist
+      : process.cwd();
     app.use(express.static(distPath));
     app.get("*", (req, res) => {
       res.sendFile(path.join(distPath, "index.html"));
@@ -2492,4 +2650,7 @@ async function startServer() {
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error("Failed to start Moalog server:", err);
+  process.exit(1);
+});
